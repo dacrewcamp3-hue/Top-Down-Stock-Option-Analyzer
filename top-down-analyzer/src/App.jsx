@@ -47,6 +47,7 @@ import BestTradeNow from './components/BestTradeNow'
 import OnboardingModal from './components/OnboardingModal'
 import WatchlistBoard from './components/WatchlistBoard'
 import GlobalTooltip from './components/GlobalTooltip'
+import ErrorBoundary from './components/ErrorBoundary'
 import LivePriceTicker from './components/LivePriceTicker'
 import { SkeletonCard } from './components/LoadingSkeleton'
 import { calcTradeScore } from './utils/calcTradeScore'
@@ -1493,6 +1494,7 @@ export default function App() {
       <RiskGuard />
 
       <Suspense fallback={<div style={{ padding: '48px 0', textAlign: 'center', color: 'var(--text-muted)', fontSize: 13, letterSpacing: 0.5 }}>Loading…</div>}>
+      <ErrorBoundary key={activeTab} label={activeTab}>
 
       {/* ── Analyze tab: Confluence + Swing Score via sub-toggle ── */}
       {activeTab === 'analyze' && (
@@ -2118,6 +2120,7 @@ export default function App() {
         />
       )}
 
+      </ErrorBoundary>
       </Suspense>
 
       {/* ── Persistent verdict bar (fixed bottom) ── */}
