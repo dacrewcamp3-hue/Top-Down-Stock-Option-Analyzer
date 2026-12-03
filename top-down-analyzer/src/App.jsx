@@ -244,7 +244,7 @@ export default function App() {
   const [shortInterest,  setShortInterest]  = useState(null)
   const [weeklyBars,     setWeeklyBars]     = useState(null)
   const [cycleData,      setCycleData]      = useState(null)
-  const [volumeProfile,  setVolumeProfile]  = useState(null)
+  // volumeProfile is derived from the active-timeframe chart bars (see useMemo below)
   const [dailyBars,      setDailyBars]      = useState(null)
   const [spyDailyBars,  setSpyDailyBars]  = useState(null)
   const [fourHBars,      setFourHBars]      = useState(null)
@@ -392,7 +392,6 @@ export default function App() {
       if (!silent) setPmBars(null)  // reset pre-market cache on ticker change only — silent refreshes keep existing bars
       setHsPatterns(detectHAndS(tfDataMap.daily.highs, tfDataMap.daily.lows, tfDataMap.daily.closes, tfDataMap.daily.timestamps))
       setContPatterns(detectContinuationPatterns(tfDataMap.daily.highs, tfDataMap.daily.lows, tfDataMap.daily.closes, tfDataMap.daily.volumes))
-      setVolumeProfile(calcVolumeProfile(tfDataMap.daily.highs, tfDataMap.daily.lows, tfDataMap.daily.closes, tfDataMap.daily.volumes))
       setWyckoffData(detectWyckoff(tfDataMap.daily.highs, tfDataMap.daily.lows, tfDataMap.daily.closes, tfDataMap.daily.volumes))
       if (tfDataMap.sectorETF && tfDataMap.spy) {
         setSectorRS({
@@ -819,7 +818,7 @@ export default function App() {
     setCurrentPrice(null); setSectorRS(null); setHistoricalVol(null)
     setEarningsDate(null); setBacktestResult(null)
     setOptionsChain(null); setChainFetchDone(false); setInsiderData(null); setInsiderLoading(false); setShortInterest(null)
-    setVolumeProfile(null); setWyckoffData(null)
+    setWyckoffData(null)  // volumeProfile is derived from chartBars — clears itself
   }
 
   // ── Setup Grade ──────────────────────────────────────────────────────────
@@ -976,6 +975,48 @@ export default function App() {
     }
     return m[chartTf] ?? dailyBars
   }, [chartTf, weeklyBars, dailyBars, fourHBars, oneHBars, fifteenMBars, fiveMBars, showPreMarket, pmBars])
+
+  // ── Volume profile for the ACTIVE timeframe (F) ────────────────────────────
+  // Previously fixed to daily; now it matches whatever chart you're viewing.
+  // Lookback scales so intraday profiles still span multiple sessions.
+  const volumeProfile = useMemo(() => {
+    if (!chartBars?.highs?.length) return null
+    const lbMap = { W: 52, D: 60, '4H': 60, '1H': 120, '15M': 150, '5M': 150 }
+    const lookback = lbMap[chartTf] ?? 60
+    return calcVolumeProfile(chartBars.highs, chartBars.lows, chartBars.closes, chartBars.volumes, { lookback })
+  }, [chartBars, chartTf])
+
+  // ── R:R Planner auto-fill suggestions from the app's computed levels (D) ───
+  const rrSuggestions = useMemo(() => {
+    const cb = chartBars
+    if (!cb?.closes?.length) return null
+    const n = cb.closes.length
+    const price = cb.closes[n - 1]
+    if (!price) return null
+    // ATR(14) on the active timeframe
+    let atr = 0, cnt = 0
+    for (let i = Math.max(1, n - 14); i < n; i++) {
+      atr += Math.max(cb.highs[i] - cb.lows[i], Math.abs(cb.highs[i] - cb.closes[i - 1]), Math.abs(cb.lows[i] - cb.closes[i - 1]))
+      cnt++
+    }
+    atr = cnt ? atr / cnt : 0
+    if (atr <= 0) return null
+    const long = tradeScore?.direction !== 'PUT'   // default long/CALL
+    const stop = long ? price - 1.5 * atr : price + 1.5 * atr
+    // Targets: prefer the app's chart targets in the trade direction, else 2R / 3R off ATR
+    const beyond = (chartTargets || [])
+      .filter(t => long ? t > price : t < price)
+      .sort((a, b) => long ? a - b : b - a)
+    const t1 = beyond[0] ?? (long ? price + 3 * atr : price - 3 * atr)
+    const t2 = beyond[1] ?? (long ? price + 4.5 * atr : price - 4.5 * atr)
+    return {
+      entry:   +price.toFixed(2),
+      stop:    +stop.toFixed(2),
+      target1: +t1.toFixed(2),
+      target2: +t2.toFixed(2),
+      source:  beyond.length ? 'chart targets · 1.5× ATR stop' : '1.5× ATR stop · 2R / 3R targets',
+    }
+  }, [chartBars, chartTargets, tradeScore?.direction])
 
   // Align comparison bars to the main chart's timestamp grid
   const compareAligned = useMemo(() => {
@@ -1833,6 +1874,7 @@ export default function App() {
                   <RRPlanner
                     ticker={ticker}
                     currentPrice={chartBars?.closes?.[chartBars.closes.length - 1] ?? null}
+                    suggestions={rrSuggestions}
                   />
                 )}
               </>

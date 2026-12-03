@@ -83,6 +83,7 @@ export default function CyclePanel({ cycle, ticker }) {
   const {
     phase, phaseColor, phaseBadge, phaseAction, phaseHint,
     weeksIntoCycle, phasePct,
+    cycleLen, cycleLenSource, nTroughs,
     cycleLow, cycleDate,
     peakClose, weeksAtPeak,
     pctFromCycLow, pctFromPeak,
@@ -90,12 +91,28 @@ export default function CyclePanel({ cycle, ticker }) {
     priceBelowEMA13,
     rsiDiv, rsiDivNote,
     rsiBullDiv, rsiBullDivNote,
+    upVolPct, volConfirm, volNote,
+    confidence, confidenceReason,
     w52High, w52Low, w52Pct,
   } = cycle
 
-  const cycleLen = 26
   const weeksLeft = Math.max(0, cycleLen - weeksIntoCycle)
   const isExtended = weeksIntoCycle > cycleLen
+
+  const CONF_META = {
+    HIGH:     { color: '#10b981', label: 'HIGH CONFIDENCE' },
+    MODERATE: { color: '#f59e0b', label: 'MODERATE CONFIDENCE' },
+    LOW:      { color: '#ef4444', label: 'LOW CONFIDENCE — READ LOOSELY' },
+  }
+  const conf = CONF_META[confidence] ?? CONF_META.MODERATE
+  const cycleLenTip = cycleLenSource === 'measured'
+    ? `Measured from this ticker's own history — the median gap between its last ${nTroughs} cycle lows is ~${cycleLen} weeks.`
+    : cycleLenSource === 'clamped'
+      ? `Measured from this ticker's troughs, then clamped to a realistic ${cycleLen}-week range.`
+      : 'Not enough trough history to measure this ticker — using a typical 26-week cycle as an assumption.'
+
+  const volColor = volConfirm === 'confirms' ? '#10b981' : volConfirm === 'diverges' ? '#ef4444' : '#6b8bb0'
+  const volTag   = volConfirm === 'confirms' ? 'VOLUME CONFIRMS' : volConfirm === 'diverges' ? 'VOLUME DIVERGES' : 'VOLUME MIXED'
 
   return (
     <div className="cp-root">
@@ -113,12 +130,32 @@ export default function CyclePanel({ cycle, ticker }) {
       {/* ── Phase action bar ── */}
       <div className="cp-action-bar" style={{ borderColor: phaseColor }}>
         <span className="cp-action-label" style={{ color: phaseColor }}>{phaseAction}</span>
-        <span className="cp-action-weeks">
+        <span className="cp-action-weeks" data-tip={cycleLenTip}>
           Week {weeksIntoCycle} of ~{cycleLen}
+          <span className="cp-len-src">{cycleLenSource === 'default' ? ' (assumed)' : ' (measured)'}</span>
           {isExtended && <span className="cp-extended"> — EXTENDED CYCLE</span>}
           {!isExtended && ` — est. ${weeksLeft} week${weeksLeft !== 1 ? 's' : ''} remaining`}
         </span>
       </div>
+
+      {/* ── Confidence in this read ── */}
+      <div className="cp-confidence" style={{ borderColor: conf.color }} data-tip={confidenceReason}>
+        <span className="cp-conf-dot" style={{ background: conf.color }} />
+        <span className="cp-conf-label" style={{ color: conf.color }}>{conf.label}</span>
+        <span className="cp-conf-reason">{confidenceReason}</span>
+      </div>
+
+      {/* ── Volume confirmation ── */}
+      {upVolPct != null && (
+        <div className="cp-volconfirm" style={{ borderColor: volColor }} data-tip={volNote}>
+          <span className="cp-vol-tag" style={{ color: volColor }}>{volTag}</span>
+          <div className="cp-vol-bar">
+            <div className="cp-vol-fill" style={{ width: `${upVolPct}%`, background: '#10b981' }} />
+            <div className="cp-vol-fill" style={{ width: `${100 - upVolPct}%`, background: '#ef4444' }} />
+          </div>
+          <span className="cp-vol-pct" style={{ color: volColor }}>{upVolPct}% up-week vol</span>
+        </div>
+      )}
 
       {/* ── Timeline ── */}
       <CycleTimeline
@@ -222,7 +259,10 @@ export default function CyclePanel({ cycle, ticker }) {
 
       {/* ── All four phases explained ── */}
       <div className="cp-phases-wrap">
-        <div className="cp-phases-title">How to Read the Cycle</div>
+        <div className="cp-phases-title">
+          How to Read the Cycle
+          <span className="cp-len-src"> · week ranges shown for a typical 26-wk cycle</span>
+        </div>
         <div className="cp-phases">
           {[
             {

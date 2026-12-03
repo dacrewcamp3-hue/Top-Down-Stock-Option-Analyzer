@@ -35,15 +35,16 @@ function calcRSIWeekly(prices, period = 14) {
 // Find the most recent confirmed cycle trough scanning backward from end.
 // A trough must be a local minimum. RSI threshold is relaxed to avoid missing
 // stocks that base at moderately oversold levels (e.g. biotech / small-cap).
+// Returns { idx, quality } where quality reflects how confident the pick is.
 function findTrough(closes, rsi, n) {
-  // Pass 1: strict — local min AND rsi < 50, within last 52 bars
+  // Pass 1: strict — local min AND rsi < 52, within last 52 bars
   for (let i = n - 4; i >= Math.max(4, n - 52); i--) {
     const isLocalMin =
       closes[i] < closes[i - 1] &&
       closes[i] < closes[i - 2] &&
       closes[i] < closes[i + 1] &&
       closes[i] < closes[i + 2]
-    if (isLocalMin && rsi[i] < 52) return i
+    if (isLocalMin && rsi[i] < 52) return { idx: i, quality: 'strict' }
   }
   // Pass 2: relaxed — local min without RSI gate (picks up basing patterns)
   for (let i = n - 4; i >= Math.max(4, n - 52); i--) {
@@ -52,15 +53,46 @@ function findTrough(closes, rsi, n) {
       closes[i] < closes[i - 2] &&
       closes[i] < closes[i + 1] &&
       closes[i] < closes[i + 2]
-    if (isLocalMin) return i
+    if (isLocalMin) return { idx: i, quality: 'relaxed' }
   }
-  // Fallback: lowest weekly close in last 30 bars
+  // Fallback: lowest weekly close in last 30 bars (no confirmed structure)
   let minIdx = n - 4
   for (let i = n - 4; i >= Math.max(0, n - 30); i--) {
     if (closes[i] < closes[minIdx]) minIdx = i
   }
-  return minIdx
+  return { idx: minIdx, quality: 'fallback' }
 }
+
+// Find ALL significant cycle troughs across the series to MEASURE this ticker's
+// real cycle length — instead of assuming a fixed 26-week window for every stock.
+// A trough is a local minimum over ±3 bars; troughs closer than MIN_SEP weeks are
+// merged (the lower one kept) so a single basing area doesn't count twice.
+function findAllTroughs(closes, n) {
+  const MIN_SEP = 8
+  const troughs = []
+  for (let i = 3; i < n - 3; i++) {
+    const isLocalMin =
+      closes[i] < closes[i - 1] && closes[i] < closes[i - 2] && closes[i] < closes[i - 3] &&
+      closes[i] < closes[i + 1] && closes[i] < closes[i + 2] && closes[i] < closes[i + 3]
+    if (!isLocalMin) continue
+    const last = troughs[troughs.length - 1]
+    if (last == null || i - last >= MIN_SEP) troughs.push(i)
+    else if (closes[i] < closes[last]) troughs[troughs.length - 1] = i
+  }
+  return troughs
+}
+
+// Median trough-to-trough distance = this ticker's measured intermediate cycle length.
+function medianCycleLength(troughs) {
+  if (troughs.length < 2) return null
+  const gaps = []
+  for (let i = 1; i < troughs.length; i++) gaps.push(troughs[i] - troughs[i - 1])
+  gaps.sort((a, b) => a - b)
+  const mid = Math.floor(gaps.length / 2)
+  return gaps.length % 2 ? gaps[mid] : Math.round((gaps[mid - 1] + gaps[mid]) / 2)
+}
+
+const avg = arr => arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : 0
 
 const PHASE_META = {
   ACCUMULATION: {
@@ -98,7 +130,7 @@ const PHASE_SEGMENTS = {
 }
 
 export function analyzeCycle(weekly) {
-  const { closes, highs, lows, timestamps } = weekly
+  const { closes, highs, lows, timestamps, volumes } = weekly
   const n = closes.length
   if (n < 30) return null
 
@@ -112,11 +144,33 @@ export function analyzeCycle(weekly) {
   const currentEMA26  = ema26All[n - 1]
 
   // ── Trough (cycle start) ──────────────────────────────────────────────────
-  const troughIdx      = findTrough(closes, rsiAll, n)
+  const troughResult   = findTrough(closes, rsiAll, n)
+  const troughIdx      = troughResult.idx
+  const troughQuality  = troughResult.quality
   const cycleLow       = closes[troughIdx]
   const cycleTs        = timestamps?.[troughIdx] ?? null
   const cycleDate      = cycleTs ? new Date(cycleTs * 1000) : null
   const weeksIntoCycle = n - 1 - troughIdx
+
+  // ── Measured cycle length (A): this ticker's own median trough-to-trough gap,
+  //    not a hardcoded 26. Falls back to 26 only when there isn't enough history. ─
+  const allTroughs   = findAllTroughs(closes, n)
+  const nTroughs     = allTroughs.length
+  const measuredLen  = medianCycleLength(allTroughs)
+  let cycleLen, cycleLenSource
+  if (measuredLen && measuredLen >= 10 && measuredLen <= 45) {
+    cycleLen = measuredLen; cycleLenSource = 'measured'
+  } else if (measuredLen) {
+    cycleLen = Math.max(10, Math.min(45, measuredLen)); cycleLenSource = 'clamped'
+  } else {
+    cycleLen = 26; cycleLenSource = 'default'
+  }
+
+  // Cycle-age thresholds scale with the measured length (tuned originally to 26).
+  const freshWeeks   = Math.max(3, Math.round(cycleLen * 0.12))  // ~3 @ 26
+  const basingWeeks  = Math.max(5, Math.round(cycleLen * 0.27))  // ~7 @ 26
+  const midLateWeeks = Math.round(cycleLen * 0.54)               // ~14 @ 26
+  const lateWeeks    = Math.round(cycleLen * 0.85)               // ~22 @ 26
 
   // ── Peak in this cycle window ─────────────────────────────────────────────
   let peakIdx = troughIdx, peakClose = cycleLow
@@ -206,28 +260,28 @@ export function analyzeCycle(weekly) {
     phase = 'MARKDOWN'
   }
 
-  // ── 3. Fresh off trough (last 3 weeks)
-  else if (weeksIntoCycle <= 3) {
+  // ── 3. Fresh off trough (first ~12% of the cycle)
+  else if (weeksIntoCycle <= freshWeeks) {
     phase = rsiAbove50 ? 'MARKUP' : 'ACCUMULATION'
   }
 
   // ── 4. Strong markup: above 13W EMA, RSI > 60
   else if (aboveEMA13 && rsiAbove60) {
-    // Only call DISTRIBUTION on confirmed bearish RSI divergence late in cycle
-    if (rsiDiv && weeksIntoCycle >= 14) phase = 'DISTRIBUTION'
+    // Only call DISTRIBUTION on confirmed bearish RSI divergence past mid-cycle
+    if (rsiDiv && weeksIntoCycle >= midLateWeeks) phase = 'DISTRIBUTION'
     else phase = 'MARKUP'
   }
 
   // ── 5. Moderate markup: above 13W EMA, RSI 50-60
   else if (aboveEMA13 && rsiAbove50) {
-    if (rsiDiv || weeksIntoCycle >= 22) phase = 'DISTRIBUTION'
+    if (rsiDiv || weeksIntoCycle >= lateWeeks) phase = 'DISTRIBUTION'
     else phase = 'MARKUP'
   }
 
   // ── 6. Above 13W EMA but RSI slipping below 50 (early topping)
   else if (aboveEMA13 && !rsiAbove50) {
     // Early cycle with slipping RSI = basing/accumulation before markup confirms
-    if (weeksIntoCycle <= 7) phase = 'ACCUMULATION'
+    if (weeksIntoCycle <= basingWeeks) phase = 'ACCUMULATION'
     else phase = 'DISTRIBUTION'
   }
 
@@ -248,7 +302,7 @@ export function analyzeCycle(weekly) {
   }
 
   // ── Override: confirmed fresh trough with recovering RSI → always accumulation
-  if (weeksIntoCycle <= 3 && !rsiAbove50 && phase !== 'MARKDOWN') {
+  if (weeksIntoCycle <= freshWeeks && !rsiAbove50 && phase !== 'MARKDOWN') {
     phase = 'ACCUMULATION'
   }
   // ── Override: bullish divergence at trough = accumulation
@@ -256,10 +310,42 @@ export function analyzeCycle(weekly) {
 
   const meta = PHASE_META[phase]
 
+  // ── Volume confirmation (E) ────────────────────────────────────────────────
+  // Split volume since the trough into up-close weeks vs down-close weeks.
+  // Demand-led advances (up weeks carry the volume) confirm accumulation / markup;
+  // supply-led declines confirm markdown. Divergence (price direction not backed
+  // by volume) is a warning that lowers confidence.
+  let upVolPct = null, volConfirm = 'neutral', volNote = null
+  if (volumes?.length === n) {
+    let upVol = 0, dnVol = 0
+    for (let i = troughIdx + 1; i < n; i++) {
+      const v = volumes[i] || 0
+      if (closes[i] >= closes[i - 1]) upVol += v
+      else                            dnVol += v
+    }
+    const volTot = upVol + dnVol
+    if (volTot > 0) {
+      upVolPct = Math.round(upVol / volTot * 100)
+      const bullishPhase = phase === 'ACCUMULATION' || phase === 'MARKUP'
+      if (bullishPhase && upVolPct >= 55) {
+        volConfirm = 'confirms'
+        volNote = `${upVolPct}% of volume since the cycle low traded on up weeks — the advance is demand-led, confirming the ${phase.toLowerCase()} read.`
+      } else if (bullishPhase && upVolPct <= 45) {
+        volConfirm = 'diverges'
+        volNote = `Only ${upVolPct}% of volume since the low is on up weeks — the rally is running on light volume while selling weeks carry the turnover. Participation does not confirm the move.`
+      } else if (phase === 'MARKDOWN' && upVolPct <= 45) {
+        volConfirm = 'confirms'
+        volNote = `${100 - upVolPct}% of volume is on down weeks — the decline is supply-led, confirming the markdown.`
+      } else {
+        volNote = `${upVolPct}% of volume since the low is on up weeks — participation is mixed, no strong confirmation either way.`
+      }
+    }
+  }
+
   // ── phasePct: dot position on the timeline ────────────────────────────────
   // Clamp the time-based position to always stay within the phase's visual
   // segment — prevents the dot from appearing in the wrong section of the bar.
-  const timeFraction = Math.min(1.0, weeksIntoCycle / 26)
+  const timeFraction = Math.min(1.0, weeksIntoCycle / cycleLen)
   const [segStart, segEnd] = PHASE_SEGMENTS[phase]
   // Interpolate: early in cycle → toward seg start; late → toward seg end
   const segProgress = Math.max(segStart + 0.01, Math.min(segEnd - 0.01, timeFraction))
@@ -275,6 +361,37 @@ export function analyzeCycle(weekly) {
     ? +((currentClose - w52Low) / (w52High - w52Low) * 100).toFixed(0)
     : 50
 
+  // ── Confidence in this read (B) ─────────────────────────────────────────────
+  // Honest hedge: the phase is only as reliable as the trough it's measured from
+  // and the data behind it. Ambiguous troughs, extended cycles, mid-range price,
+  // volume divergence, or an assumed (unmeasured) cycle length all lower it.
+  const isExtendedCycle = weeksIntoCycle > cycleLen * 1.3
+  const rsiAmbiguous    = Math.abs(currentRSI - 50) < 5 && aboveEMA26 && !aboveEMA13
+  let confidence, confidenceReason
+  if (troughQuality === 'fallback' || isExtendedCycle || volConfirm === 'diverges') {
+    confidence = 'LOW'
+    confidenceReason = troughQuality === 'fallback'
+      ? 'No confirmed cycle low in range — the trough is an estimate (lowest recent close), so the phase and timing are approximate.'
+      : isExtendedCycle
+        ? `Price is ${weeksIntoCycle} weeks past the cycle low, well beyond this ticker's ~${cycleLen}-week norm — the cycle is extended and may have already turned. Read the phase loosely.`
+        : 'Volume does not confirm the price direction — treat the phase as unconfirmed until participation aligns.'
+  } else if (
+    (troughQuality === 'strict') &&
+    nTroughs >= 2 && cycleLenSource === 'measured' &&
+    (volConfirm === 'confirms' || volConfirm === 'neutral') &&
+    !rsiAmbiguous
+  ) {
+    confidence = 'HIGH'
+    confidenceReason = `Confirmed cycle low, a measured ~${cycleLen}-week cycle from ${nTroughs} historical troughs${volConfirm === 'confirms' ? ', and volume confirms the move' : ''}.`
+  } else {
+    confidence = 'MODERATE'
+    confidenceReason = cycleLenSource === 'default'
+      ? 'Not enough trough history to measure this ticker\'s cycle length — using a typical 26-week window as an assumption.'
+      : rsiAmbiguous
+        ? 'Price is between the 13W and 26W EMAs with RSI near 50 — a consolidation zone where the phase can shift quickly.'
+        : 'Phase is reasonable but not fully confirmed by trough quality, cycle history, and volume together.'
+  }
+
   return {
     phase,
     phaseColor:   meta.color,
@@ -283,6 +400,10 @@ export function analyzeCycle(weekly) {
     phaseHint:    meta.hint,
     weeksIntoCycle,
     phasePct,
+    cycleLen,
+    cycleLenSource,
+    nTroughs,
+    troughQuality,
     cycleLow,
     cycleDate,
     peakClose,
@@ -300,6 +421,11 @@ export function analyzeCycle(weekly) {
     rsiDivNote,
     rsiBullDiv,
     rsiBullDivNote,
+    upVolPct,
+    volConfirm,
+    volNote,
+    confidence,
+    confidenceReason,
     w52High,
     w52Low,
     w52Pct,
