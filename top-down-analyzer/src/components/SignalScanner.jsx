@@ -3,6 +3,7 @@ import { scanSignals } from '../utils/fetchQuickSignal'
 import { UNIVERSE } from '../utils/runScanner'
 import { playTone } from '../utils/audioAlerts'
 import { getMarketSession } from '../utils/marketHours'
+import { takeNewToday } from '../utils/alertEngine'
 import './SignalScanner.css'
 
 const SIGNAL_CACHE_KEY = 'tdsa-signal-results'
@@ -157,19 +158,24 @@ export default function SignalScanner({ watchlist = [], onLoadTicker }) {
     statusRef.current = 'done'
     try { localStorage.setItem(SIGNAL_CACHE_KEY, JSON.stringify({ results: res, at: new Date().toISOString() })) } catch {}
 
-    // Notification for actionable ORB setups or strong swing signals
-    const alerts = res.filter(r =>
-      r.orb?.signal === 'ENTER' || r.orb?.signal === 'RETEST' ||
-      (r.signal === 'CALL' && r.score >= 75) ||
-      (r.signal === 'PUT'  && r.score <= 25)
-    )
-    if (alerts.length) {
-      playTone('scan')
-      if (Notification.permission === 'granted') {
-        new Notification('Top-Down Analyzer — Signal Alert', {
-          body: `Setups: ${alerts.map(r => r.ticker).join(', ')}`,
-          icon: '/favicon.ico',
-        })
+    // Notify only on NEW setups (not already alerted today) and only while the market is
+    // open — the 5-minute auto-scan used to re-alert the same tickers all day and night.
+    // These are quick weekly/daily scans, so they are worded as setups to review, not entries.
+    if (getMarketSession().session === 'open') {
+      const kindOf = r => r.orb?.signal === 'ENTER' || r.orb?.signal === 'RETEST' ? `ORB-${r.orb.signal}`
+        : (r.signal === 'CALL' && r.score >= 75) ? 'CALL' : (r.signal === 'PUT' && r.score <= 25) ? 'PUT' : null
+      const candidates = res.map(r => ({ r, kind: kindOf(r) })).filter(x => x.kind)
+      const newKeys = new Set(takeNewToday(candidates.map(x => `scan|${x.r.ticker}|${x.kind}`)))
+      const fresh = candidates.filter(x => newKeys.has(`scan|${x.r.ticker}|${x.kind}`))
+      if (fresh.length) {
+        playTone('scan')
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          new Notification('Top-Down Analyzer — New setups to review', {
+            body: fresh.map(x => `${x.r.ticker} ${x.kind}`).join(', ') + ' · open the ticker to check entry gates',
+            icon: '/favicon.ico',
+            tag:  'tdsa-scan',
+          })
+        }
       }
     }
   }, [])

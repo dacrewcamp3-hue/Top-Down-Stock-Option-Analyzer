@@ -18,18 +18,30 @@ if (typeof window !== 'undefined' && !window.__tdAlertBus) {
   window.__tdAlertBus = { listeners: [] }
 }
 
-export function pushAlert({ title, body, type = 'info', ticker = null, ...extra }) {
-  const alert = { id: Date.now(), ts: Date.now(), title, body, type, ticker, read: false, ...extra }
+// notify: send a browser notification (one per alert — callers no longer add their own).
+// expiresAt (ms): after this the alert is shown as EXPIRED everywhere so it can't look current.
+export function pushAlert({ title, body, type = 'info', ticker = null, notify = true, ...extra }) {
+  // id: unique even when two alerts fire in the same millisecond
+  const alert = { id: Date.now() + Math.random(), ts: Date.now(), title, body, type, ticker, read: false, ...extra }
   const stored = loadAlerts()
   saveAlerts([alert, ...stored])
   // Notify all listeners
   if (window.__tdAlertBus) window.__tdAlertBus.listeners.forEach(fn => fn(alert))
-  // Browser notification (if permission granted)
-  if (Notification.permission === 'granted') {
-    try { new Notification(`Top-Down: ${title}`, { body, icon: '/favicon.ico' }) } catch {}
+  // Browser notification (if enabled and permission granted)
+  if (notify && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    try { new Notification(`Top-Down: ${title}`, { body, icon: '/favicon.ico', tag: `tdsa-${ticker ?? type}` }) } catch {}
   }
   return alert
 }
+
+/** Mark a stored alert expired now (e.g. its setup was cancelled). */
+export function expireAlert(id) {
+  const list = loadAlerts().map(a => a.id === id ? { ...a, expiresAt: Date.now() - 1 } : a)
+  saveAlerts(list)
+  if (window.__tdAlertBus) window.__tdAlertBus.listeners.forEach(fn => fn(null))
+}
+
+const alertIsExpired = a => a?.expiresAt != null && Date.now() > a.expiresAt
 
 function timeAgo(ts) {
   const s = Math.floor((Date.now() - ts) / 1000)
@@ -39,15 +51,18 @@ function timeAgo(ts) {
   return `${Math.floor(s / 86400)}d ago`
 }
 
-const TYPE_COLOR = { signal: '#10b981', warning: '#f97316', info: '#60a5fa', cycle: '#d97706', earnings: '#a855f7' }
+const TYPE_COLOR = { signal: '#10b981', watch: '#f59e0b', cancel: '#94a3b8', warning: '#f97316', info: '#60a5fa', cycle: '#d97706', earnings: '#a855f7', orb: '#f59e0b', ema8: '#60a5fa', price: '#c084fc' }
 
 function AlertItem({ alert, onDismiss, onLoad }) {
   const col = TYPE_COLOR[alert.type] ?? '#60a5fa'
   return (
-    <div className={`ac-item${alert.read ? ' ac-read' : ''}`} style={{ borderLeftColor: col }}>
+    <div className={`ac-item${alert.read ? ' ac-read' : ''}`} style={{ borderLeftColor: col, opacity: alertIsExpired(alert) ? 0.5 : 1 }}>
       <div className="ac-item-top">
-        <span className="ac-item-title" style={{ color: col }}>{alert.title}</span>
-        <span className="ac-item-time">{timeAgo(alert.ts)}</span>
+        <span className="ac-item-title" style={{ color: col, textDecoration: alertIsExpired(alert) ? 'line-through' : 'none' }}>{alert.title}</span>
+        <span className="ac-item-time">
+          {alertIsExpired(alert) && <span style={{ color: '#94a3b8', fontWeight: 800, marginRight: 6 }}>EXPIRED</span>}
+          {timeAgo(alert.ts)}
+        </span>
       </div>
       <div className="ac-item-body">{alert.body}</div>
       <div className="ac-item-actions">

@@ -56,13 +56,14 @@ import { getMarketSession } from './utils/marketHours'
 import { FAST_EMA } from './utils/fastEma'
 import { getEmaWarmup } from './utils/emaWarmup'
 import { playTone, isSoundEnabled, setSoundEnabled } from './utils/audioAlerts'
-import { fireNotification, requestNotifPermission } from './utils/browserAlerts'
+import { requestNotifPermission } from './utils/browserAlerts'
 import SignalHistory from './components/SignalHistory'
 import WyckoffPanel from './components/WyckoffPanel'
 import { detectWyckoff } from './utils/wyckoff'
 const SPXGrowth = lazy(() => import('./components/SPXGrowth'))
 import SmartAlertToast from './components/SmartAlertToast'
-import { pushAlert } from './components/AlertCenter'
+import { pushAlert, expireAlert } from './components/AlertCenter'
+import { evaluateAlert, dataFreshness, inCooldown, markCooldown, expiresAt, ALERT_RULES } from './utils/alertEngine'
 import StandDownBanner, { DailyLossGuard } from './components/StandDownBanner'
 const MorningBriefing = lazy(() => import('./components/MorningBriefing'))
 import RRPlanner from './components/RRPlanner'
@@ -272,11 +273,12 @@ export default function App() {
   const fetchingRef   = useRef(false)
   const tickerInputRef = useRef(null)
   const countdownRef  = useRef(null)
-  const prevSigRef       = useRef(null)
   const prevOrbRef       = useRef(null)
-  const prevEma8Ref      = useRef(null)
-  const lastEma8AlertRef = useRef(null)   // direction ('bull'|'bear') of last ema8 alert fired
-  const pendingSignalRef = useRef(null)   // holds CALL/PUT alert until chain confirms options exist
+  const lastEma8AlertRef = useRef(null)   // direction ('bull'|'bear') of last VWAP-cross alert fired
+  // CALL/PUT alert engine state (see utils/alertEngine.js)
+  const entryStreakRef   = useRef({ key: null, count: 0, lastRefresh: null })  // consecutive ENTRY refreshes
+  const cancelStreakRef  = useRef({ count: 0, lastRefresh: null })             // consecutive "setup broken" refreshes
+  const activeEntryRef   = useRef(null)   // { ticker, dir, id, expires } of the live ENTRY alert
   const showPreMarketRef = useRef(false)
 
   // Keep ref in sync so handleFetch (stale closure) can always read current value
@@ -579,95 +581,55 @@ export default function App() {
     return vixLevel > 28 && weeklyNet < 0 && confluenceResult.signal === 'CALL'
   })()
 
-  // ── Signal-change alerts ──────────────────────────────────────────────────
+  // ── Intraday info alerts (ORB break, VWAP cross) ──────────────────────────
+  // Informational only — never worded as a buy. Fire only on fresh data while the
+  // market is open, with a per-ticker cooldown so a choppy tape can't spam them.
   useEffect(() => {
-    const sig  = confluenceResult.signal
-    const orb  = orbRetest?.signal    ?? null
-    const ema5 = orbRetest?.ema5Signal ?? null
-    if (!liveLoaded) {
-      prevSigRef.current = sig; prevOrbRef.current = orb; prevEma8Ref.current = ema5
-      lastEma8AlertRef.current = null
-      pendingSignalRef.current = null
-      return
-    }
-    if (prevSigRef.current !== null && sig !== prevSigRef.current) {
-      if (sig === 'CALL' || sig === 'PUT') {
-        const score    = Math.round(Math.abs(confluenceResult.confluence ?? 0) * 100)
-        const wBD      = confluenceResult.breakdown?.find(b => b.id === 'weekly')
-        const dBD      = confluenceResult.breakdown?.find(b => b.id === 'daily')
-        const wStr     = wBD ? (wBD.bull > wBD.bear ? 'W ↑' : wBD.bear > wBD.bull ? 'W ↓' : 'W —') : ''
-        const dStr     = dBD ? (dBD.bull > dBD.bear ? 'D ↑' : dBD.bear > dBD.bull ? 'D ↓' : 'D —') : ''
-        const scoreStr = sig === 'CALL' ? `+${score}%` : `-${score}%`
-        const body     = `${prevSigRef.current} → ${sig} · Confluence ${scoreStr} · ${wStr} ${dStr}`
-        const alertPayload = {
-          title:      `${ticker} — ${sig === 'CALL' ? 'BUY CALLS' : 'BUY PUTS'}`,
-          body:       `${wStr} ${dStr}`.trim(),
-          type:       'signal',
-          ticker,
-          direction:  sig,
-          prevSignal: prevSigRef.current,
-          score,
-          bull:       confluenceResult.totalBull ?? 0,
-          bear:       confluenceResult.totalBear ?? 0,
+    const orb = orbRetest?.signal ?? null
+    if (!liveLoaded) { prevOrbRef.current = orb; lastEma8AlertRef.current = null; return }
+    const sessionOpen = getMarketSession().session === 'open'
+    const fresh = dataFreshness({
+      lastUpdatedMs: lastUpdated?.getTime() ?? null,
+      lastBarMs: fiveMBars?.timestamps?.length ? fiveMBars.timestamps[fiveMBars.timestamps.length - 1] * 1000 : null,
+      sessionOpen,
+    }).fresh
+    if (sessionOpen && fresh) {
+      if (prevOrbRef.current === 'INSIDE' && orb === 'BREAK') {
+        const dir = orbRetest?.breakDir
+        const key = `${ticker}|ORB|${dir}`
+        if (!inCooldown(key)) {
+          markCooldown(key)
+          playTone('orb')
+          const level    = dir === 'bull' ? orbRetest?.orHigh : orbRetest?.orLow
+          const dirLabel = dir === 'bull' ? '↑ above' : dir === 'bear' ? '↓ below' : 'through'
+          pushAlert({
+            title:     `${ticker} — ORB BREAK`,
+            body:      `Price broke ${dirLabel}${level ? ` $${level.toFixed(2)}` : ''} opening range — watch for retest (not an entry yet)`,
+            type:      'orb', ticker, notify: notifEnabled,
+            direction: dir === 'bull' ? 'CALL' : dir === 'bear' ? 'PUT' : null,
+            expiresAt: expiresAt('ORB'),
+          })
         }
-        if (chainFetchDone) {
-          // Chain result is already known — only alert if options actually exist
-          if (!optionsChain?.empty) {
-            if (sig === 'CALL') playTone('call'); else playTone('put')
-            if (notifEnabled) fireNotification(`${ticker} Signal: ${sig}`, body, 'signal')
-            pushAlert(alertPayload)
-          }
-        } else {
-          // Chain not yet loaded — hold the alert; it fires (or not) when chain resolves
-          pendingSignalRef.current = { payload: alertPayload, body, sig }
+      }
+      const vwapCross = orbRetest?.vwapCrossSignal ?? null
+      if (orb === 'INSIDE' && (vwapCross === 'bull' || vwapCross === 'bear') && vwapCross !== lastEma8AlertRef.current) {
+        lastEma8AlertRef.current = vwapCross
+        const key = `${ticker}|VWAP|${vwapCross}`
+        if (!inCooldown(key)) {
+          markCooldown(key)
+          playTone('ema8')
+          pushAlert({
+            title:     `${ticker} — VWAP CROSS`,
+            body:      `Price crossed ${vwapCross === 'bull' ? '↑ above' : '↓ below'} VWAP inside the opening range — intraday momentum shifting`,
+            type:      'ema8', ticker, notify: notifEnabled,
+            direction: vwapCross === 'bull' ? 'CALL' : 'PUT',
+            expiresAt: expiresAt('VWAP'),
+          })
         }
       }
     }
-    if (prevOrbRef.current === 'INSIDE' && orb === 'BREAK') {
-      playTone('orb')
-      const dir      = orbRetest?.breakDir
-      const level    = dir === 'bull' ? orbRetest?.orHigh : orbRetest?.orLow
-      const dirLabel = dir === 'bull' ? '↑ above' : dir === 'bear' ? '↓ below' : 'through'
-      const lvlStr   = level ? ` $${level.toFixed(2)}` : ''
-      const breakBody = `Price broke ${dirLabel}${lvlStr} opening range — watch for retest`
-      if (notifEnabled) fireNotification(`${ticker} ORB Break`, breakBody, 'orb')
-      pushAlert({
-        title:     `${ticker} — ORB BREAK`,
-        body:      breakBody,
-        type:      'orb',
-        ticker,
-        direction: dir === 'bull' ? 'CALL' : dir === 'bear' ? 'PUT' : null,
-      })
-    }
-    const vwapCross = orbRetest?.vwapCrossSignal ?? null
-    if (orb === 'INSIDE' && (vwapCross === 'bull' || vwapCross === 'bear') && vwapCross !== lastEma8AlertRef.current) {
-      lastEma8AlertRef.current = vwapCross
-      playTone('ema8')
-      const vwapBody = `Price crossed ${vwapCross === 'bull' ? '↑ above' : '↓ below'} VWAP inside the opening range — intraday momentum shifting`
-      if (notifEnabled) fireNotification(`${ticker} VWAP Cross`, vwapBody, 'ema8')
-      pushAlert({
-        title:     `${ticker} — VWAP CROSS`,
-        body:      vwapBody,
-        type:      'ema8',
-        ticker,
-        direction: vwapCross === 'bull' ? 'CALL' : 'PUT',
-      })
-    }
-    prevSigRef.current = sig; prevOrbRef.current = orb; prevEma8Ref.current = ema5
-  }, [confluenceResult.signal, orbRetest, liveLoaded, notifEnabled, ticker, chainFetchDone, optionsChain])
-
-  // ── Fire or discard held signal alert once chain confirms options exist ───
-  useEffect(() => {
-    if (!chainFetchDone) return
-    const pending = pendingSignalRef.current
-    if (!pending) return
-    pendingSignalRef.current = null
-    if (optionsChain?.empty) return   // no options — silently discard
-    const { payload, body, sig } = pending
-    if (sig === 'CALL') playTone('call'); else playTone('put')
-    if (notifEnabled) fireNotification(`${ticker} Signal: ${sig}`, body, 'signal')
-    pushAlert(payload)
-  }, [chainFetchDone, optionsChain, notifEnabled, ticker])
+    prevOrbRef.current = orb
+  }, [orbRetest, liveLoaded, notifEnabled, ticker, lastUpdated, fiveMBars])
 
   // ── Log Trade → writes a quick-entry note to the journal ─────────────────
   function logTrade(entry) {
@@ -1198,6 +1160,118 @@ export default function App() {
       neutralSwing: swSig === 'NEUTRAL',
     }
   }, [confluenceResult, swingResult, vixData, ivData, wyckoffData, tfAlignment, sigmaResult])
+
+  // ── CALL/PUT alerts — ENTRY / WATCH / CANCELLED ──────────────────────────────
+  // Only ENTRY says "BUY": all 3 gates on CLOSED bars, master signal agrees, not extended,
+  // earnings clear, options exist, fresh data, market open — and still true on 2
+  // consecutive refreshes. 30-minute cooldown; alerts expire. See utils/alertEngine.js.
+  useEffect(() => {
+    if (!liveLoaded || !ticker) {
+      entryStreakRef.current  = { key: null, count: 0, lastRefresh: null }
+      cancelStreakRef.current = { count: 0, lastRefresh: null }
+      activeEntryRef.current  = null
+      return
+    }
+    const now         = Date.now()
+    const refreshMs   = lastUpdated?.getTime() ?? null
+    const sessionOpen = getMarketSession().session === 'open'
+    const freshness   = dataFreshness({
+      lastUpdatedMs: refreshMs,
+      lastBarMs: fiveMBars?.timestamps?.length ? fiveMBars.timestamps[fiveMBars.timestamps.length - 1] * 1000 : null,
+      sessionOpen, now,
+    })
+    const earningsDays = earningsDate ? Math.round((earningsDate.getTime() - now) / 86400000) : null
+    const ev = evaluateAlert({
+      confluenceSignal: confluenceResult.signal,
+      master:           masterSignal,
+      weeklySignal:     weeklyAlign?.signal ?? null,
+      dailyGate:        confluenceResult.dailyGate,
+      adx:              adxSignal,
+      fourHBars,
+      orbSignal:        orbRetest?.signal ?? null,
+      orbBreakDir:      orbRetest?.breakDir ?? null,
+      earningsDays,
+      chainLoaded:      chainFetchDone,
+      optionsEmpty:     !!optionsChain?.empty,
+      freshness, sessionOpen,
+    })
+
+    // A live ENTRY belongs to one ticker; drop it on ticker change or once it expires
+    if (activeEntryRef.current && (activeEntryRef.current.ticker !== ticker || now > activeEntryRef.current.expires)) {
+      activeEntryRef.current = null
+    }
+
+    // Count consecutive REFRESHES (not re-renders) that agree on ENTRY
+    const streakKey = ev.level === 'ENTRY' ? `${ticker}|${ev.direction}` : null
+    const st = entryStreakRef.current
+    if (streakKey !== st.key) entryStreakRef.current = { key: streakKey, count: streakKey ? 1 : 0, lastRefresh: refreshMs }
+    else if (streakKey && refreshMs !== st.lastRefresh) entryStreakRef.current = { key: streakKey, count: st.count + 1, lastRefresh: refreshMs }
+
+    const isCall = ev.direction === 'CALL'
+    if (ev.level === 'ENTRY' && entryStreakRef.current.count >= ALERT_RULES.confirmRefreshes) {
+      const key = `${ticker}|ENTRY|${ev.direction}`
+      if (activeEntryRef.current?.dir !== ev.direction && !inCooldown(key, now)) {
+        markCooldown(key, now)
+        const trigger = ev.checks.find(c => c.id === 'gate3')?.detail ?? ''
+        const ext     = ev.checks.find(c => c.id === 'extended')?.detail ?? ''
+        const exp     = expiresAt('ENTRY', now)
+        const a = pushAlert({
+          title:     `${ticker} — ${isCall ? 'BUY CALLS' : 'BUY PUTS'}`,
+          body:      `All 3 gates passed · ${trigger} · ${ext}`,
+          type:      'signal', level: 'ENTRY', ticker, notify: notifEnabled,
+          direction: ev.direction,
+          score:     masterSignal?.confidence ?? null,
+          bull:      confluenceResult.totalBull ?? 0,
+          bear:      confluenceResult.totalBear ?? 0,
+          expiresAt: exp,
+        })
+        playTone(isCall ? 'call' : 'put')
+        activeEntryRef.current  = { ticker, dir: ev.direction, id: a.id, expires: exp }
+        cancelStreakRef.current = { count: 0, lastRefresh: null }
+      }
+    } else if (ev.level === 'WATCH' && !activeEntryRef.current) {
+      const key = `${ticker}|WATCH|${ev.direction}`
+      if (!inCooldown(key, now)) {
+        markCooldown(key, now)
+        const waiting = ev.failed.map(c => c.label.replace(/^Gate \d · /, '')).join(', ')
+        pushAlert({                                   // quiet: no sound, never worded as a buy
+          title:     `${ticker} — ${ev.direction} SETUP FORMING`,
+          body:      `Not an entry yet · waiting on: ${waiting}`,
+          type:      'watch', level: 'WATCH', ticker, notify: false,
+          direction: ev.direction,
+          expiresAt: expiresAt('WATCH', now),
+        })
+      }
+    }
+
+    // CANCELLED — the live ENTRY's setup broke (direction lost, master blocked, or the
+    // closed-bar trigger failed) on 2 consecutive fresh refreshes
+    const act = activeEntryRef.current
+    if (act && act.ticker === ticker && freshness.fresh) {
+      const pass   = id => ev.checks.find(c => c.id === id)?.pass === true
+      const broken = ev.direction !== act.dir || !pass('master') || !pass('gate3')
+      const cs = cancelStreakRef.current
+      if (!broken) cancelStreakRef.current = { count: 0, lastRefresh: null }
+      else if (refreshMs !== cs.lastRefresh) cancelStreakRef.current = { count: cs.count + 1, lastRefresh: refreshMs }
+      if (broken && cancelStreakRef.current.count >= ALERT_RULES.confirmRefreshes) {
+        const why = ev.direction !== act.dir ? `signal is now ${ev.direction ?? confluenceResult.signal}`
+          : !pass('master') ? (ev.checks.find(c => c.id === 'master')?.detail ?? 'master signal blocked')
+          : 'entry trigger lost'
+        expireAlert(act.id)
+        pushAlert({
+          title:     `${ticker} — ${act.dir} CANCELLED`,
+          body:      `Earlier ${act.dir === 'CALL' ? 'BUY CALLS' : 'BUY PUTS'} alert no longer valid · ${why}`,
+          type:      'cancel', level: 'CANCELLED', ticker, notify: notifEnabled,
+          direction: act.dir,
+          expiresAt: expiresAt('CANCELLED', now),
+        })
+        activeEntryRef.current  = null
+        cancelStreakRef.current = { count: 0, lastRefresh: null }
+      }
+    }
+  }, [liveLoaded, ticker, lastUpdated, masterSignal, confluenceResult.signal, confluenceResult.dailyGate,
+      confluenceResult.totalBull, confluenceResult.totalBear, weeklyAlign, adxSignal, fourHBars, orbRetest,
+      earningsDate, chainFetchDone, optionsChain, fiveMBars, notifEnabled])
 
   const tickerGapClass = useMemo(() =>
     gapResults.find(r => r.ticker === ticker)?.gapClass ?? null,

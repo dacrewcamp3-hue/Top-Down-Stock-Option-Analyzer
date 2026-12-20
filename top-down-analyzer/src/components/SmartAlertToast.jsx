@@ -40,7 +40,9 @@ function scoreColor(score) {
 
 // ── Type label & color ────────────────────────────────────────────────────────
 const TYPE_META = {
-  signal:   { label: 'SIGNAL',    color: '#10b981' },
+  signal:   { label: 'ENTRY',     color: '#10b981' },
+  watch:    { label: 'WATCH',     color: '#f59e0b' },
+  cancel:   { label: 'CANCELLED', color: '#94a3b8' },
   warning:  { label: 'WARNING',   color: '#f97316' },
   info:     { label: 'INFO',      color: '#60a5fa' },
   cycle:    { label: 'CYCLE',     color: '#d97706' },
@@ -131,7 +133,14 @@ function ToastCard({ alert, onDismiss, onLoad }) {
           </span>
           {dir && dir !== 'NO TRADE' && (
             <span className="sat-direction" style={{ color: accentColor }}>
-              {dir === 'CALL' ? '▲' : '▼'} {dir === 'CALL' ? 'BUY CALLS' : 'BUY PUTS'}
+              {dir === 'CALL' ? '▲' : '▼'}{' '}
+              {alert.type === 'signal'
+                ? (dir === 'CALL' ? 'BUY CALLS' : 'BUY PUTS')          // ENTRY only — all gates passed
+                : alert.type === 'watch'
+                  ? (dir === 'CALL' ? 'CALL SETUP — NOT YET' : 'PUT SETUP — NOT YET')
+                  : alert.type === 'cancel'
+                    ? (dir === 'CALL' ? 'CALL CANCELLED' : 'PUT CANCELLED')
+                    : (dir === 'CALL' ? 'BULLISH' : 'BEARISH')}
             </span>
           )}
           {dir === 'NO TRADE' && (
@@ -204,6 +213,16 @@ export default function SmartAlertToast({ onLoadTicker }) {
     const trySubscribe = () => {
       if (!window.__tdAlertBus) return false
       const handler = incoming => {
+        if (!incoming) {
+          // An alert was expired/cancelled — drop its toast if it is still showing
+          let expiredIds = new Set()
+          try {
+            expiredIds = new Set(JSON.parse(localStorage.getItem('tdsa-alerts') ?? '[]')
+              .filter(a => a.expiresAt != null && Date.now() > a.expiresAt).map(a => a.id))
+          } catch { /* ignore */ }
+          setToasts(prev => prev.filter(t => !expiredIds.has(t.id)))
+          return
+        }
         setToasts(prev => {
           // Keep max 3 visible toasts, newest at top
           const next = [incoming, ...prev].slice(0, 3)

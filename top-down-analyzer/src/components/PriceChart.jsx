@@ -1,8 +1,9 @@
-import { useMemo, useState, useRef, useEffect } from 'react'
+import { useMemo, useState, useRef, useEffect, useId } from 'react'
 import { calcSMC } from '../utils/indicators'
 import { useEmaNames } from '../utils/emaNames'
 import { FAST_EMA } from '../utils/fastEma'
 import { withEmaWarmup } from '../utils/emaWarmup'
+import { getMarketSession } from '../utils/marketHours'
 import './PriceChart.css'
 
 // SVG layout constants
@@ -14,11 +15,15 @@ const RSI_H   = 50
 const RSI_GAP = 6
 const RSI_Y   = PH + GAP + VH + RSI_GAP
 const TOTAL   = RSI_Y + RSI_H + 24
-const PL = 58, PR = 78, PT = 8   // PR extended to house the volume profile
+// Right side, left → right: price axis column (AXW), then the volume profile column (PROF_COL)
+const AXW      = 64            // right price-axis column width
+const PROF_COL = 78            // volume-profile column width
+const PL = 44, PR = AXW + PROF_COL, PT = 8
+const AX_X = VW - PR           // left edge of the price axis = right edge of the plot
 
 // Right-side volume profile geometry
-const PROF_X = VW - PR + 2   // left edge of profile column (824)
-const PROF_W = 70             // profile bar width
+const PROF_X = VW - PROF_COL + 2   // left edge of profile column
+const PROF_W = 70                  // profile bar width
 
 // Empty bar slots on the right so the last candle never looks "cut off"
 const FUTURE_BARS  = 6
@@ -146,6 +151,56 @@ function fmtVol(v) {
   if (v >= 1e3) return `${Math.round(v / 1e3)}K`
   return v.toString()
 }
+
+// ── Price-axis helpers ──────────────────────────────────────────────────────
+// Round "nice" tick step (1 / 2 / 2.5 / 5 × 10^k) giving ~targetTicks labels
+function niceStep(range, targetTicks = 7) {
+  if (!(range > 0)) return 1
+  const rough = range / targetTicks
+  const mag   = Math.pow(10, Math.floor(Math.log10(rough)))
+  const n     = rough / mag
+  return (n < 1.5 ? 1 : n < 2.25 ? 2 : n < 3.5 ? 2.5 : n < 7.5 ? 5 : 10) * mag
+}
+function stepDecimals(step) {
+  for (let d = 0; d <= 6; d++) { const x = step * Math.pow(10, d); if (Math.abs(x - Math.round(x)) < 1e-7) return d }
+  return 6
+}
+// Full-precision price for axis tags: 1,234.56 · 714.44 · 0.4321
+function fmtTag(p) {
+  if (p == null || !isFinite(p)) return '—'
+  const dec = Math.abs(p) < 1 ? 4 : 2
+  return p.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })
+}
+const TF_SEC = { '4H': 14400, '1H': 3600, '15M': 900, '5M': 300 }
+
+// Live countdown to the current bar's close — its own 1s timer so the chart doesn't re-render
+function BarCountdown({ closeMs, x, y, fill }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [])
+  const left = Math.floor((closeMs - now) / 1000)
+  if (!(left > 0)) return null
+  const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), sec = left % 60
+  const txt = h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`
+  return (
+    <text x={x} y={y} textAnchor="middle" fontSize="8.5" fill={fill} fontWeight="700"
+      fontFamily="monospace" pointerEvents="none">
+      <title>Time until this bar closes</title>
+      {txt}
+    </text>
+  )
+}
+
+const EMA_STYLE = {          // line weight: 8 boldest (trigger), 65/200 heavy (trend), 15/30 lighter
+  8:   { col: '#f472b6', w: 2.6 },
+  15:  { col: '#84cc16', w: 1.4 },
+  30:  { col: '#06b6d4', w: 1.6 },
+  65:  { col: '#a855f7', w: 2.2 },
+  200: { col: '#eab308', w: 2.4 },
+}
+const HIDDEN_EMA_KEY = 'tdsa-chart-hidden-emas'
 
 function fmtPx(p) {
   if (!p && p !== 0) return '—'
@@ -303,6 +358,7 @@ export default function PriceChart({
   gapClass = null,
 }) {
   const emaNames = useEmaNames()
+  const priceClipId = `pc-clip-${useId().replace(/:/g, '')}`   // keeps EMA lines inside the price area
 
   const [barCount,   setBarCount]   = useState(() => TF_DEFAULT_BARS[timeframe] ?? 80)
   const [panOffset,  setPanOffset]  = useState(0)
@@ -314,6 +370,16 @@ export default function PriceChart({
   const [draftLine,     setDraftLine]     = useState(null)     // in-progress trendline {x1,y1,x2,y2}
   const [showEntryEmas, setShowEntryEmas] = useState(true)     // EMA 8, 15, 30
   const [showTrendEmas, setShowTrendEmas] = useState(true)     // EMA 65, 200
+  // Per-line show/hide from the legend (click an EMA name) — remembered across sessions
+  const [hiddenEmas, setHiddenEmas] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem(HIDDEN_EMA_KEY) ?? '[]')) } catch { return new Set() }
+  })
+  const toggleEma = p => setHiddenEmas(prev => {
+    const next = new Set(prev)
+    if (next.has(p)) next.delete(p); else next.add(p)
+    try { localStorage.setItem(HIDDEN_EMA_KEY, JSON.stringify([...next])) } catch { /* ignore */ }
+    return next
+  })
   const [showFib,       setShowFib]       = useState(true)     // Fibonacci levels
   const [showRSI,         setShowRSI]         = useState(true)     // RSI sub-panel
   const [showAllPatterns, setShowAllPatterns] = useState(true)     // all patterns vs. ≥75% win-rate only
@@ -486,11 +552,14 @@ export default function PriceChart({
     // Legacy alias — kept for any callers; same null-safe logic, returns flat string of first segment only
     const toPoints = arr => toSegments(arr)[0] ?? ''
 
-    // Y-axis ticks (8 levels for better resolution)
-    const yTicks = Array.from({ length: 8 }, (_, i) => {
-      const p = priceMin + (priceMax - priceMin) * (i / 7)
-      return { p, y: yOf(p) }
-    })
+    // Y-axis ticks — round "nice" prices (e.g. 712.50, 715.00) instead of arbitrary fractions
+    const tickStep = niceStep(priceMax - priceMin, 7)
+    const tickDec  = Math.max(stepDecimals(tickStep), priceMax < 1000 ? 2 : 0)
+    const yTicks = []
+    for (let p = Math.ceil(priceMin / tickStep) * tickStep; p <= priceMax + 1e-9 && yTicks.length < 20; p += tickStep) {
+      const pr = +p.toFixed(tickDec + 2)
+      yTicks.push({ p: pr, y: yOf(pr), label: pr.toLocaleString('en-US', { minimumFractionDigits: tickDec, maximumFractionDigits: tickDec }) })
+    }
 
     // X-axis labels — strategy varies by timeframe
     const isIntraday = timeframe === '4H' || timeframe === '1H' || timeframe === '15M' || timeframe === '5M'
@@ -1879,17 +1948,24 @@ export default function PriceChart({
           { p: 65,       arr: e65,  col: '#a855f7', on: showTrendEmas, role: 'trend strength' },
           { p: 200,      arr: e200, col: '#eab308', on: showTrendEmas, role: 'outer ring' },
         ].map(({ p, arr, col, on, role }) => {
-          const val = arr?.[nb - 1]
+          const hovVal = hov ? { [FAST_EMA]: hov.e5, 15: hov.e15, 30: hov.e30, 65: hov.e65, 200: hov.e200 }[p] : undefined
+          const val = hov ? hovVal : arr?.[nb - 1]
+          const shown = on && !hiddenEmas.has(p)
           return (
-            <span key={p} title={`EMA ${p} — ${role}${on ? '' : ' (hidden — turn on in ⚙)'}`}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, opacity: on ? 1 : 0.35 }}>
-              <span style={{ width: 12, height: 2, background: col, borderRadius: 1 }} />
+            <span key={p} role="button" tabIndex={0}
+              onClick={() => toggleEma(p)}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleEma(p) } }}
+              title={`EMA ${p} — ${role}${!on ? ' (group hidden — turn on in ⚙)' : shown ? ' · click to hide' : ' · click to show'}`}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, opacity: shown ? 1 : 0.35,
+                cursor: 'pointer', textDecoration: shown ? 'none' : 'line-through' }}>
+              <span style={{ width: 14, height: Math.max(2, Math.round(EMA_STYLE[p === FAST_EMA ? 8 : p].w)), background: col, borderRadius: 1 }} />
               <span style={{ color: col, fontWeight: 800 }}>EMA {p}</span>
               {emaNames?.[p] && <span style={{ color: '#4a6888' }}>{emaNames[p]}</span>}
-              <span style={{ color: '#8ab0cc' }}>{val != null && isFinite(val) ? '$' + fmtPx(val) : '—'}</span>
+              <span style={{ color: hov ? '#cfe3f5' : '#8ab0cc' }}>{val != null && isFinite(val) ? '$' + fmtTag(val) : '—'}</span>
             </span>
           )
         })}
+        {hov && <span style={{ color: '#4a6888', fontSize: 9 }}>· at cursor</span>}
       </div>
 
       {/* ── Insight banner — surfaces key signals automatically ── */}
@@ -1938,6 +2014,12 @@ export default function PriceChart({
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseLeave}
       >
+        <defs>
+          <clipPath id={priceClipId}>
+            <rect x={PL} y={PT} width={VW - PL - PR} height={PH - PT} />
+          </clipPath>
+        </defs>
+
         {/* Price area background */}
         <rect x={PL} y={PT} width={VW - PL - PR} height={PH - PT} fill="#040b16" rx="2" />
 
@@ -1954,6 +2036,10 @@ export default function PriceChart({
         {/* Volume area background */}
         <rect x={PL} y={PH + GAP} width={VW - PL - PR} height={VH} fill="#030912" rx="1" />
 
+        {/* Right price-axis column */}
+        <rect x={AX_X} y={PT} width={AXW} height={PH - PT} fill="#030914" />
+        <line x1={AX_X} y1={PT} x2={AX_X} y2={PH} stroke="#16304e" strokeWidth="1" />
+
         {/* Weekly separator lines */}
         {weekSeps.map((x, i) => (
           <line key={`ws-${i}`}
@@ -1962,13 +2048,19 @@ export default function PriceChart({
         ))}
 
         {/* Horizontal price grid */}
-        {yTicks.map(({ p, y }) => (
+        {yTicks.map(({ p, y, label }) => (
           <g key={p}>
             <line x1={PL} y1={y} x2={VW - PR} y2={y}
               stroke="#0b1c2e" strokeWidth="0.6" />
-            <text x={PL - 5} y={y + 3.5} textAnchor="end" fontSize="9" fill="#4a6a8a" fontWeight="600">
-              {p >= 1000 ? `${(p / 1000).toFixed(2)}K` : p.toFixed(2)}
-            </text>
+            {y > PT + 4 && y < PH - 4 && (
+              <>
+                <line x1={AX_X} y1={y} x2={AX_X + 4} y2={y} stroke="#2a4a6a" strokeWidth="0.8" />
+                <text x={AX_X + 7} y={y + 3.6} textAnchor="start" fontSize="10" fill="#6b8bab"
+                  fontWeight="600" fontFamily="monospace">
+                  {label}
+                </text>
+              </>
+            )}
           </g>
         ))}
 
@@ -2453,9 +2545,9 @@ export default function PriceChart({
         })}
 
         {/* EMA 200 — rendered first (bottom layer); always visible in simple mode */}
-        {showTrendEmas && toSegments(e200).map((pts, i) => (
+        {showTrendEmas && !hiddenEmas.has(200) && toSegments(e200).map((pts, i) => (
           <polyline key={`e200-${i}`} points={pts} fill="none" stroke="#eab308"
-            strokeWidth="2.0" strokeLinejoin="round" opacity="0.9" />
+            clipPath={`url(#${priceClipId})`} strokeWidth={EMA_STYLE[200].w} strokeLinejoin="round" strokeLinecap="round" opacity="0.9" />
         ))}
 
         {/* VWAP — dashed white, one segment per session on intraday */}
@@ -2505,27 +2597,27 @@ export default function PriceChart({
         })}
 
         {/* EMA 65 — always visible in simple mode, toggle-gated in pro mode */}
-        {showTrendEmas && toSegments(e65).map((pts, i) => (
+        {showTrendEmas && !hiddenEmas.has(65) && toSegments(e65).map((pts, i) => (
           <polyline key={`e65-${i}`} points={pts} fill="none" stroke="#a855f7"
-            strokeWidth="2.0" strokeLinejoin="round" />
+            clipPath={`url(#${priceClipId})`} strokeWidth={EMA_STYLE[65].w} strokeLinejoin="round" strokeLinecap="round" />
         ))}
 
         {/* EMA 30 — pro mode only */}
-        {showEntryEmas && toSegments(e30).map((pts, i) => (
+        {showEntryEmas && !hiddenEmas.has(30) && toSegments(e30).map((pts, i) => (
           <polyline key={`e30-${i}`} points={pts} fill="none" stroke="#06b6d4"
-            strokeWidth="1.8" strokeLinejoin="round" />
+            clipPath={`url(#${priceClipId})`} strokeWidth={EMA_STYLE[30].w} strokeLinejoin="round" strokeLinecap="round" />
         ))}
 
         {/* EMA 15 — pro mode only */}
-        {showEntryEmas && toSegments(e15).map((pts, i) => (
+        {showEntryEmas && !hiddenEmas.has(15) && toSegments(e15).map((pts, i) => (
           <polyline key={`e15-${i}`} points={pts} fill="none" stroke="#84cc16"
-            strokeWidth="1.8" strokeLinejoin="round" />
+            clipPath={`url(#${priceClipId})`} strokeWidth={EMA_STYLE[15].w} strokeLinejoin="round" strokeLinecap="round" />
         ))}
 
         {/* EMA 8 — pro mode only */}
-        {showEntryEmas && toSegments(e5).map((pts, i) => (
+        {showEntryEmas && !hiddenEmas.has(FAST_EMA) && toSegments(e5).map((pts, i) => (
           <polyline key={`e5-${i}`} points={pts} fill="none" stroke="#f472b6"
-            strokeWidth="2.2" strokeLinejoin="round" />
+            clipPath={`url(#${priceClipId})`} strokeWidth={EMA_STYLE[8].w} strokeLinejoin="round" strokeLinecap="round" />
         ))}
 
         {/* ── Signal column glows (volume-confirmed reversal bars) ── */}
@@ -3051,8 +3143,8 @@ export default function PriceChart({
                 const ry = Math.max(RSI_Y + 2, Math.min(RSI_Y + RSI_H - 10, yRSI(lastRSI) - 4))
                 return (
                   <g pointerEvents="none">
-                    <rect x={VW - PR + 2} y={ry} width={PR - 4} height={10} rx="2" fill="#040a14" />
-                    <text x={VW - PR + 2 + (PR - 4) / 2} y={ry + 7.5}
+                    <rect x={AX_X + 2} y={ry} width={AXW - 4} height={10} rx="2" fill="#040a14" />
+                    <text x={AX_X + AXW / 2} y={ry + 7.5}
                       textAnchor="middle" fontSize="7.5" fill={rsiCol} fontWeight="800">
                       {lastRSI.toFixed(1)}
                     </text>
@@ -3150,11 +3242,81 @@ export default function PriceChart({
             stroke="#60a5fa" strokeWidth="1.2" strokeDasharray="4,3" opacity="0.6" pointerEvents="none" />
         )}
 
+        {/* ── Right-axis tags: live price (with bar-close countdown) + EMA values ── */}
+        {(() => {
+          const inRange = v => v != null && isFinite(v) && v > d.priceMin && v < d.priceMax
+          const tags = []
+          // Live price tag — coloured by direction; clamped to the edge if price is off-screen
+          if (lastClose != null && isFinite(lastClose)) {
+            let closeMs = null
+            const tfSec = TF_SEC[timeframe]
+            const lastTs = timestamps?.[timestamps.length - 1]
+            if (tfSec && lastTs && isLive) {
+              const ses = getMarketSession()
+              if (ses.session === 'open') {
+                const sessionCloseMs = Math.floor(Date.now() / 60000) * 60000 + (ses.closeMin - ses.minutes) * 60000
+                closeMs = Math.min((lastTs + tfSec) * 1000, sessionCloseMs)
+                if (closeMs - Date.now() > tfSec * 1000) closeMs = null
+              }
+            }
+            const off = lastCloseY < PT ? 'up' : lastCloseY > PH ? 'down' : null
+            tags.push({ key: 'px', y: Math.max(PT + 2, Math.min(PH - 2, lastCloseY)), h: closeMs ? 25 : 15,
+              fill: priceColor, text: (off === 'up' ? '▲ ' : off === 'down' ? '▼ ' : '') + fmtTag(lastClose),
+              fg: '#ffffff', closeMs, title: 'Last price' })
+          }
+          const emaSrc = [
+            [FAST_EMA, hov ? hov.e5   : e5[nb - 1],   showEntryEmas],
+            [15,       hov ? hov.e15  : e15[nb - 1],  showEntryEmas],
+            [30,       hov ? hov.e30  : e30[nb - 1],  showEntryEmas],
+            [65,       hov ? hov.e65  : e65[nb - 1],  showTrendEmas],
+            [200,      hov ? hov.e200 : e200[nb - 1], showTrendEmas],
+          ]
+          for (const [p, val, grp] of emaSrc) {
+            if (!grp || hiddenEmas.has(p) || !inRange(val)) continue
+            const st = EMA_STYLE[p === FAST_EMA ? 8 : p]
+            tags.push({ key: `ema-${p}`, y: yOf(val), h: 13, fill: st.col, text: fmtTag(val),
+              fg: '#0b1220', title: `EMA ${p}${hov ? ' at cursor' : ''}` })
+          }
+          // Collision avoidance: stack tags so none overlap, keeping them inside the price area
+          tags.sort((a, b) => a.y - b.y)
+          for (let i = 1; i < tags.length; i++) {
+            const minY = tags[i - 1].y + (tags[i - 1].h + tags[i].h) / 2 + 1
+            if (tags[i].y < minY) tags[i].y = minY
+          }
+          for (let i = tags.length - 1; i >= 0; i--) {
+            const maxY = i === tags.length - 1 ? PH - tags[i].h / 2 : tags[i + 1].y - (tags[i + 1].h + tags[i].h) / 2 - 1
+            if (tags[i].y > maxY) tags[i].y = maxY
+          }
+          // Draw the price tag last so it sits on top
+          const ordered = [...tags.filter(t => t.key !== 'px'), ...tags.filter(t => t.key === 'px')]
+          return (
+            <g pointerEvents="none">
+              {ordered.map(t => (
+                <g key={t.key}>
+                  <title>{t.title}</title>
+                  <path d={`M${AX_X - 4},${t.y} L${AX_X},${t.y - 4} L${AX_X},${t.y + 4} Z`} fill={t.fill} />
+                  <rect x={AX_X} y={t.y - t.h / 2} width={AXW - 2} height={t.h} rx="2" fill={t.fill} />
+                  {t.key === 'px' && t.closeMs ? (
+                    <>
+                      <text x={AX_X + (AXW - 2) / 2} y={t.y - 2.5} textAnchor="middle" fontSize="10.5"
+                        fill={t.fg} fontWeight="800" fontFamily="monospace">{t.text}</text>
+                      <BarCountdown closeMs={t.closeMs} x={AX_X + (AXW - 2) / 2} y={t.y + 9} fill="#e2f3ff" />
+                    </>
+                  ) : (
+                    <text x={AX_X + (AXW - 2) / 2} y={t.y + (t.key === 'px' ? 3.8 : 3.3)} textAnchor="middle"
+                      fontSize={t.key === 'px' ? 10.5 : 9} fill={t.fg} fontWeight="800" fontFamily="monospace">{t.text}</text>
+                  )}
+                </g>
+              ))}
+            </g>
+          )
+        })()}
+
         {/* ── Crosshair (always on top) ── */}
         {crosshair && (() => {
           // Build EMA label list for collision avoidance
           const emaInfo = [
-            { val: hov?.e5,   col: '#f472b6', name: 'E5'   },
+            { val: hov?.e5,   col: '#f472b6', name: `E${FAST_EMA}` },
             { val: hov?.e15,  col: '#84cc16', name: 'E15'  },
             { val: hov?.e30,  col: '#06b6d4', name: 'E30'  },
             { val: hov?.e65,  col: '#a855f7', name: 'E65'  },
@@ -3179,12 +3341,12 @@ export default function PriceChart({
                 stroke="#60a5fa" strokeWidth="0.7" strokeDasharray="4,3" opacity="0.45" />
 
               {/* Price crosshair label */}
-              {crosshairPx != null && (
+              {crosshairPx != null && crosshair.sy >= PT && crosshair.sy <= PH && (
                 <>
-                  <rect x={1} y={crosshair.sy - 8} width={PL - 3} height={15} rx="2.5" fill="#1a3454" />
-                  <text x={PL - 5} y={crosshair.sy + 3.8}
-                    textAnchor="end" fontSize="8.5" fill="#93c5fd" fontWeight="700">
-                    {fmtPx(crosshairPx)}
+                  <rect x={AX_X} y={crosshair.sy - 8} width={AXW - 2} height={16} rx="2" fill="#1d4ed8" stroke="#93c5fd" strokeWidth="0.6" />
+                  <text x={AX_X + (AXW - 2) / 2} y={crosshair.sy + 3.8}
+                    textAnchor="middle" fontSize="10.5" fill="#ffffff" fontWeight="800" fontFamily="monospace">
+                    {fmtTag(crosshairPx)}
                   </text>
                 </>
               )}
@@ -3197,24 +3359,12 @@ export default function PriceChart({
               )}
 
               {/* EMA dots on the line + Y-axis labels */}
-              {hov && lbls.map(({ val, col, name, dotY, labelY }) => (
+              {hov && lbls.map(({ val, col, name, dotY }) => (
                 <g key={name}>
                   {/* Dot on the EMA line */}
                   <circle cx={crosshair.sx} cy={dotY} r="3.8"
                     fill={col} stroke="#0f172a" strokeWidth="1" opacity="0.92" />
-                  {/* Connector tick from label to dot position */}
-                  {Math.abs(labelY - dotY) > 1 && (
-                    <line x1={PL - 3} y1={dotY} x2={PL - 1} y2={dotY}
-                      stroke={col} strokeWidth="0.6" opacity="0.5" />
-                  )}
-                  {/* Y-axis label background */}
-                  <rect x={1} y={labelY - 7} width={PL - 3} height={13} rx="2" fill="#0f172a" opacity="0.88" />
-                  <rect x={1} y={labelY - 7} width={2.5} height={13} rx="1" fill={col} />
-                  {/* Label text */}
-                  <text x={PL - 5} y={labelY + 3.5}
-                    textAnchor="end" fontSize="7.5" fill={col} fontWeight="700">
-                    {name} {fmtPx(val)}
-                  </text>
+                  <title>{name} {fmtTag(val)}</title>
                 </g>
               ))}
 

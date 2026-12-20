@@ -5,13 +5,23 @@ const STORAGE_KEY = 'tdsa-alerts'
 
 const TYPE_COLOR = {
   signal:   '#10b981',
+  watch:    '#f59e0b',
+  cancel:   '#94a3b8',
+  orb:      '#f59e0b',
+  ema8:     '#60a5fa',
+  price:    '#c084fc',
   warning:  '#f97316',
   info:     '#60a5fa',
   cycle:    '#d97706',
   earnings: '#a855f7',
 }
 const TYPE_LABEL = {
-  signal:   'SIGNAL',
+  signal:   'ENTRY',
+  watch:    'WATCH',
+  cancel:   'CANCELLED',
+  orb:      'ORB',
+  ema8:     'VWAP',
+  price:    'PRICE',
   warning:  'WARNING',
   info:     'INFO',
   cycle:    'CYCLE',
@@ -47,6 +57,7 @@ export default function LastAlertBanner({ onLoadTicker }) {
     const trySubscribe = () => {
       if (!window.__tdAlertBus) return false
       const handler = incoming => {
+        if (!incoming) { setAlert(getMostRecent()); return }   // an alert was expired — re-read, no flash
         setAlert(incoming)
         setHidden(false)
         setFlash(true)
@@ -72,8 +83,9 @@ export default function LastAlertBanner({ onLoadTicker }) {
 
   if (!alert || hidden) return null
 
-  const col   = TYPE_COLOR[alert.type] ?? '#60a5fa'
-  const label = TYPE_LABEL[alert.type] ?? 'ALERT'
+  const expired = alert.expiresAt != null && Date.now() > alert.expiresAt
+  const col   = expired ? '#64748b' : (TYPE_COLOR[alert.type] ?? '#60a5fa')
+  const label = expired ? 'EXPIRED' : (TYPE_LABEL[alert.type] ?? 'ALERT')
 
   return (
     <div className={`lab-root${flash ? ' lab-flash' : ''}`} style={{ borderLeftColor: col }}>
@@ -83,7 +95,7 @@ export default function LastAlertBanner({ onLoadTicker }) {
 
       {/* Center: title · body (body truncates) */}
       <div className="lab-center">
-        <span className="lab-title">{alert.title}</span>
+        <span className="lab-title" style={expired ? { textDecoration: 'line-through', opacity: 0.6 } : undefined}>{alert.title}</span>
         {alert.body && (
           <>
             <span className="lab-sep">·</span>
