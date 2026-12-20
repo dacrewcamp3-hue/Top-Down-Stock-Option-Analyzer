@@ -2,7 +2,7 @@
 // Keyed by field.id from timeframes.js.
 export const GLOSSARY = {
   trend:
-    'The overall direction price has been moving. Bullish = making higher highs. Bearish = making lower lows.',
+    'The slope of Dad (the 15 EMA) over the last 5 bars. Rising more than 0.2% = Bullish. Falling more than 0.2% = Bearish. In between = Neutral (flat).',
 
   structure:
     'HH/HL = Higher Highs & Higher Lows (uptrend confirmed). LH/LL = Lower Highs & Lower Lows (downtrend confirmed). Ranging = price bouncing sideways with no clear direction.',
@@ -26,7 +26,7 @@ export const GLOSSARY = {
     'The final confirmation to pull the trigger — a bullish or bearish candle pattern, breakout, or momentum confirmation.',
 
   ema8Cross:
-    '2-bar 5 EMA rule: two consecutive bars closing above the 5 EMA confirms bull momentum. Two bars below confirms bear momentum. One bar isn\'t enough.',
+    '2-bar 8 EMA rule: two consecutive bars closing above the 8 EMA confirms bull momentum. Two bars below confirms bear momentum. One bar isn\'t enough.',
 
   orbBreak:
     'Opening Range Breakout — the first 15-minute candle sets the ORH (high) and ORL (low). A close above ORH = bullish breakout. A close below ORL = bearish breakdown.',

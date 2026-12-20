@@ -49,10 +49,10 @@ export default function TradePlan({
 
   const triggerText =
     tState === 'GO'
-      ? (orbOk ? `ORB ${orbRetest.signal} confirmed — enter on 5M close through level` : '15M swing confirmed — snipe entry on 5M EMA 5 reclaim')
+      ? (orbOk ? `ORB ${orbRetest.signal} confirmed — enter on 5M close through level` : '15M swing confirmed — snipe entry on 5M EMA 8 reclaim')
       : tState === 'WATCH'
         ? (orbForming ? `ORB ${orbRetest.signal} in progress — wait for ENTER signal` : 'Pattern forming — wait for 5M close confirmation')
-        : 'Waiting — watch for ORB break then snipe on 5M EMA 5 touch'
+        : 'Waiting — watch for ORB break then snipe on 5M EMA 8 touch'
   const triggerColor = tState === 'GO' ? dirColor : tState === 'WATCH' ? '#f59e0b' : '#3a5070'
   const triggerDot   = tState === 'GO' ? '●' : tState === 'WATCH' ? '◑' : '○'
 
@@ -62,7 +62,7 @@ export default function TradePlan({
   if (e15 != null && (isCall ? e15 < currentPrice : e15 > currentPrice))
     stopCands.push({ label: '15 EMA', price: +e15.toFixed(2) })
   if (e5 != null && (isCall ? e5 < currentPrice : e5 > currentPrice))
-    stopCands.push({ label: '5 EMA',  price: +e5.toFixed(2)  })
+    stopCands.push({ label: '8 EMA',  price: +e5.toFixed(2)  })
   if (e65 != null && (isCall ? e65 < currentPrice : e65 > currentPrice))
     stopCands.push({ label: '65 EMA', price: +e65.toFixed(2) })
   const atrStop = atr != null

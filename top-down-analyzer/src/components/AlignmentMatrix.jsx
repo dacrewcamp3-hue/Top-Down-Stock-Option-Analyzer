@@ -9,7 +9,7 @@ const COLS = [
   { id: 'rsi',          label: 'RSI',    tip: 'RSI momentum — above its signal line & 44 (bull) or below 43 (bear)' },
   { id: 'macd',         label: 'MACD',   tip: 'MACD line vs signal line — momentum direction' },
   { id: 'adx',          label: 'ADX',    tip: 'Trend strength — ADX ≥ 21 with the correct DI leading' },
-  { id: 'ema8Cross',    label: 'EMA5',   tip: 'Price vs the 5 EMA — the fast momentum line (the 2-bar entry rule)' },
+  { id: 'ema8Cross',    label: 'EMA8',   tip: 'Price vs the 8 EMA — the fast momentum line (the 2-bar entry rule)' },
   { id: 'orbBreak',     label: 'ORB',    tip: 'Opening-range breakout — broke & held above ORH (bull) or below ORL (bear)' },
   { id: 'volume',       label: 'VOL',    tip: 'Volume confirmation — above-average volume supporting the move' },
   { id: 'priceVsVWAP',  label: 'VWAP',   tip: 'Price above (bull) or below (bear) the volume-weighted average price' },

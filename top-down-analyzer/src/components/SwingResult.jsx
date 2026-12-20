@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import RiskPanel from './RiskPanel'
 import { isMarketOpen } from '../utils/marketHours'
+import { FAST_EMA } from '../utils/fastEma'
 import './SwingResult.css'
 
 // ── Timing Verdict — forming-bar-aware 4H entry read (Timing tab, local) ──────
@@ -78,15 +79,15 @@ export function TimingVerdict({ fourHBars, orbRetest, vwapSignal, lastUpdated })
       <div className="sr-tv-detail">
         {forming ? (
           <span className="sr-tv-forming">
-            ⏳ Current 4H bar is still forming{countdown ? ` · closes in ~${countdown}` : ''} — it is <b>provisional</b>, {formAbove ? 'above' : 'below'} EMA5{distPct != null ? ` (${distPct > 0 ? '+' : ''}${distPct.toFixed(2)}%)` : ''}. The locked read above uses only closed bars, so it won't flip on an intrabar wick.
+            ⏳ Current 4H bar is still forming{countdown ? ` · closes in ~${countdown}` : ''} — it is <b>provisional</b>, {formAbove ? 'above' : 'below'} EMA8{distPct != null ? ` (${distPct > 0 ? '+' : ''}${distPct.toFixed(2)}%)` : ''}. The locked read above uses only closed bars, so it won't flip on an intrabar wick.
           </span>
         ) : (
           <span className="sr-tv-locked">
-            ✓ The last 4H bar has closed — this read is <b>locked</b>{distPct != null ? ` · last close ${distPct > 0 ? '+' : ''}${distPct.toFixed(2)}% vs EMA5` : ''}.
+            ✓ The last 4H bar has closed — this read is <b>locked</b>{distPct != null ? ` · last close ${distPct > 0 ? '+' : ''}${distPct.toFixed(2)}% vs EMA8` : ''}.
           </span>
         )}
         {emaLevel != null && (
-          <span className="sr-tv-level">EMA5 trigger line <b>${emaLevel.toFixed(2)}</b> — two consecutive 4H closes on the same side confirm the entry.</span>
+          <span className="sr-tv-level">EMA8 trigger line <b>${emaLevel.toFixed(2)}</b> — two consecutive 4H closes on the same side confirm the entry.</span>
         )}
       </div>
     </div>
@@ -154,12 +155,12 @@ function computeBarQuality(fourHBars) {
   return { last: scoreBar(n - 1), prev: n >= 2 ? scoreBar(n - 2) : null }
 }
 
-// 2. EMA5 Slope Gate — slope as %/bar over last 5 intervals
+// 2. EMA8 Slope Gate — slope as %/bar over last 5 intervals
 function computeEma5Slope(fourHBars) {
   if (!fourHBars) return null
   const { closes } = fourHBars
   if (closes.length < 15) return null
-  const series = fhEmaSeries(closes, 5)
+  const series = fhEmaSeries(closes, FAST_EMA)
   const valid  = series.filter(v => v != null)
   if (valid.length < 6) return null
   const last6 = valid.slice(-6)
@@ -181,7 +182,7 @@ function computeTrendAge(fourHBars, signal) {
   if (!fourHBars || !signal || signal === 'WATCH') return null
   const { closes } = fourHBars
   if (closes.length < 10) return null
-  const ema5 = fhEmaSeries(closes, 5)
+  const ema5 = fhEmaSeries(closes, FAST_EMA)
   const isLong = signal === 'LONG'
   let age = 0
   for (let i = closes.length - 1; i >= 0; i--) {
@@ -194,12 +195,12 @@ function computeTrendAge(fourHBars, signal) {
   return { age, phase }
 }
 
-// 4. Missed Entry Detector — price >3% from EMA5 = window closed
+// 4. Missed Entry Detector — price >3% from EMA8 = window closed
 function computeMissedEntry(fourHBars, currentPrice, signal) {
   if (!fourHBars || !currentPrice || !signal || signal === 'WATCH') return null
   const { closes } = fourHBars
   if (closes.length < 10) return null
-  const series = fhEmaSeries(closes, 5)
+  const series = fhEmaSeries(closes, FAST_EMA)
   const ema5   = series[series.length - 1]
   if (ema5 == null) return null
   const pctFrom = ((currentPrice - ema5) / ema5) * 100
@@ -302,7 +303,7 @@ function computeReadinessScore(rsiSignal, adxSignal, maStack, weeklyAlign, vwapS
     { name: 'RSI above 44',            pass: rsiSignal?.above44 === true, pts: 15 },
     { name: 'ADX ≥ 21 (trend exists)', pass: (adxSignal?.adx ?? 0) >= 21, pts: 15 },
     { name: 'Price above VWAP',        pass: vwapSignal?.aboveVwap === true, pts: 15 },
-    { name: 'EMA5 slope active',       pass: ema5Slope?.reliable === true, pts: 10 },
+    { name: 'EMA8 slope active',       pass: ema5Slope?.reliable === true, pts: 10 },
     { name: 'Trend not late-cycle',    pass: !trendAge || trendAge.phase !== 'late', pts: 5 },
   ]
   const score = checks.filter(c => c.pass).reduce((s, c) => s + c.pts, 0)
@@ -327,7 +328,7 @@ function computePositionHealth(rsiSignal, adxSignal, vwapSignal, volumeSpike, em
     warns.push({ icon: '↓', text: 'Volume contracting — conviction fading', sev: 'medium' }); score -= 15
   }
   if (ema5Slope?.label === 'FLAT') {
-    warns.push({ icon: '—', text: 'EMA5 flat — momentum stalling', sev: 'medium' }); score -= 15
+    warns.push({ icon: '—', text: 'EMA8 flat — momentum stalling', sev: 'medium' }); score -= 15
   }
   if (vwapSignal?.aboveVwap === false) {
     warns.push({ icon: '↓', text: 'Price below VWAP — losing institutional support', sev: 'high' }); score -= 25
@@ -684,7 +685,7 @@ const MA_META = {
   65:  { color: '#4a90c4', label: 'EMA 65'  },
   30:  { color: '#f59e0b', label: 'EMA 30'  },
   15:  { color: '#8b7cf8', label: 'EMA 15'  },
-  5:   { color: '#6b7280', label: 'EMA 5'   },
+  [FAST_EMA]: { color: '#6b7280', label: `EMA ${FAST_EMA}` },
 }
 
 function MaStackPanel({ data, currentPrice: cpProp }) {
@@ -836,7 +837,7 @@ function WeeklyAlignStrip({ data }) {
           {weekTrend === 'UP' ? '↑' : '↓'} {signal}
         </span>
         <span className="weekly-strip-ema">
-          <span style={{ color: '#8b7cf8' }}>W5</span> ${fmt(ema5)}
+          <span style={{ color: '#8b7cf8' }}>W8</span> ${fmt(ema5)}
           <span style={{ color: pctFromEma5 >= 0 ? '#10b981' : '#ef4444' }}> {pctFromEma5 > 0 ? '+' : ''}{pctFromEma5}%</span>
         </span>
         <span className="weekly-strip-ema">
@@ -1373,14 +1374,14 @@ function BarQualityBadge({ barQuality }) {
   )
 }
 
-// ── EMA5 Slope Gauge ──────────────────────────────────────────────────────────
+// ── EMA8 Slope Gauge ──────────────────────────────────────────────────────────
 function Ema5SlopeGauge({ slopeData }) {
   if (!slopeData) return null
   const { label, slopePctPerBar, reliable, direction } = slopeData
   const color = label === 'STEEP' ? '#10b981' : label === 'MODERATE' ? '#f59e0b' : '#6b7280'
   return (
     <div className="ema5-slope-wrap">
-      <span className="ema5-slope-label">EMA5 SLOPE</span>
+      <span className="ema5-slope-label">EMA8 SLOPE</span>
       <span className="ema5-slope-val" style={{ color }}>{label}</span>
       <span className="ema5-slope-detail">
         {direction === 'up' ? '↑' : '↓'} {Math.abs(slopePctPerBar).toFixed(3)}%/bar
@@ -1414,11 +1415,11 @@ function MissedEntryAlert({ missedEntry, signal }) {
     <div className="missed-entry-wrap">
       <div className="missed-entry-title">⚠ ENTRY WINDOW CLOSED</div>
       <div className="missed-entry-desc">
-        Price is {Math.abs(pctFrom).toFixed(1)}% {pctFrom > 0 ? 'above' : 'below'} EMA5 (${fmt(ema5)}) — extended, do not chase
+        Price is {Math.abs(pctFrom).toFixed(1)}% {pctFrom > 0 ? 'above' : 'below'} EMA8 (${fmt(ema5)}) — extended, do not chase
       </div>
       <div className="missed-entry-zone">
         Pullback re-entry zone: <strong>${fmt(reentryLow)} – ${fmt(reentryHigh)}</strong>
-        <span className="missed-entry-note"> (EMA5 ±1.5%)</span>
+        <span className="missed-entry-note"> (EMA8 ±1.5%)</span>
       </div>
     </div>
   )
@@ -1592,7 +1593,7 @@ export default function SwingResult({
       <div className="swing-result-header">
         <div className="swing-eyebrow-row">
           <div className="swing-eyebrow-left">
-            <span className="swing-eyebrow" data-tip="4H Swing Signal: Our primary entry/exit trigger. Two consecutive 4-hour bars closing above the 5 EMA = LONG entry. Two closing below = EXIT. One bar is not enough — it takes two consecutive closes to confirm the momentum shift and filter out false signals.">4H SWING</span>
+            <span className="swing-eyebrow" data-tip="4H Swing Signal: Our primary entry/exit trigger. Two consecutive 4-hour bars closing above the 8 EMA = LONG entry. Two closing below = EXIT. One bar is not enough — it takes two consecutive closes to confirm the momentum shift and filter out false signals.">4H SWING</span>
             {ticker && <span className="swing-ticker">{ticker.toUpperCase()}</span>}
           </div>
           {dailyBias && (
@@ -1621,7 +1622,7 @@ export default function SwingResult({
             </div>
             <div className="swing-signal-desc" style={{ color: cfg.color, background: cfg.bg, borderColor: cfg.border }}>
               {confirmed
-                ? `2 consecutive 4H bars closed ${barsAbove === 2 ? 'above' : 'below'} 5 EMA`
+                ? `2 consecutive 4H bars closed ${barsAbove === 2 ? 'above' : 'below'} 8 EMA`
                 : `1 bar confirmed — waiting for next 4H close`}
             </div>
             <ActionBanner signal={signal} grade={setupGrade} />
@@ -1651,14 +1652,14 @@ export default function SwingResult({
             <BarDot value={lastBar} />
             <span className="swing-bar-label">Last bar</span>
             <span className={`swing-bar-val ${lastBar ?? 'empty'}`}>
-              {lastBar === 'above' ? 'Above 5 EMA' : lastBar === 'below' ? 'Below 5 EMA' : '—'}
+              {lastBar === 'above' ? 'Above 8 EMA' : lastBar === 'below' ? 'Below 8 EMA' : '—'}
             </span>
           </div>
           <div className="swing-bar-row">
             <BarDot value={prevBar} />
             <span className="swing-bar-label">Prev bar</span>
             <span className={`swing-bar-val ${prevBar ?? 'empty'}`}>
-              {prevBar === 'above' ? 'Above 5 EMA' : prevBar === 'below' ? 'Below 5 EMA' : '—'}
+              {prevBar === 'above' ? 'Above 8 EMA' : prevBar === 'below' ? 'Below 8 EMA' : '—'}
             </span>
           </div>
         </div>
@@ -1728,8 +1729,8 @@ export default function SwingResult({
 
       {/* ── Rules ── */}
       <div className="swing-rules-block">
-        <div className="swing-rule bull"><span className="swing-rule-icon">↑</span><span><strong>LONG</strong> — 2 × 4H bars above 5 EMA</span></div>
-        <div className="swing-rule bear"><span className="swing-rule-icon">↓</span><span><strong>EXIT</strong> — 2 × 4H bars below 5 EMA</span></div>
+        <div className="swing-rule bull"><span className="swing-rule-icon">↑</span><span><strong>LONG</strong> — 2 × 4H bars above 8 EMA</span></div>
+        <div className="swing-rule bear"><span className="swing-rule-icon">↓</span><span><strong>EXIT</strong> — 2 × 4H bars below 8 EMA</span></div>
         <div className="swing-rule vwap"><span className="swing-rule-icon">≋</span><span><strong>VWAP</strong> — 2 daily closes above/below 20D VWAP confirms direction</span></div>
       </div>
     </div>

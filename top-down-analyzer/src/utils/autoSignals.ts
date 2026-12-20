@@ -2,23 +2,27 @@
 // Returns partial state objects that can be merged directly into React state.
 
 import type { BarData, Direction } from '../types'
+import { FAST_EMA } from './fastEma'
 import {
   calcEMA, calcEMASeries, calcRSI, calcMACD, calcADX,
   calcSessionVWAP,
   detectTrend, detectStructure, detectKeyLevel, detectVolume, detectEntryTrigger,
 } from './indicators'
 
+// Trend direction = slope of the 15 EMA (Dad) — one of the family lines drawn on the chart.
+// (Was a hidden 20 EMA until 2026-12-20.)
+const TREND_EMA = 15
+
 function deriveField(fieldId, bars) {
   const { opens, highs, lows, closes, volumes } = bars
   if (closes.length < 14) return null
 
-  const ema20Series = calcEMASeries(closes, 20)
-  const ema20 = ema20Series[ema20Series.length - 1]
+  const trendSeries = calcEMASeries(closes, TREND_EMA)
   const last = closes[closes.length - 1]
 
   switch (fieldId) {
     case 'trend':
-      return detectTrend(closes, ema20Series)
+      return detectTrend(closes, trendSeries)
 
     case 'structure':
       return detectStructure(highs, lows)
@@ -74,12 +78,12 @@ function deriveField(fieldId, bars) {
 
     case 'ema8Cross': {
       if (closes.length < 10) return null
-      const ema5Series = calcEMASeries(closes, 5)
+      const ema5Series = calcEMASeries(closes, FAST_EMA)
       const n = closes.length
       const lastAbove = closes[n - 1] > ema5Series[n - 1]
       const prevAbove = closes[n - 2] > ema5Series[n - 2]
-      if (lastAbove && prevAbove)   return 'bull'  // 2 bars closed above 5 EMA
-      if (!lastAbove && !prevAbove) return 'bear'  // 2 bars closed below 5 EMA
+      if (lastAbove && prevAbove)   return 'bull'  // 2 bars closed above 8 EMA
+      if (!lastAbove && !prevAbove) return 'bear'  // 2 bars closed below 8 EMA
       return 'neutral'                             // only 1 bar — not confirmed yet
     }
 
@@ -112,9 +116,9 @@ function deriveField(fieldId, bars) {
       if (last > orbHigh) return 'bull'  // broke above opening range high
       if (last < orbLow)  return 'bear'  // broke below opening range low
 
-      // Inside range — 5 EMA 2-bar cross-and-close is the entry/exit trigger
+      // Inside range — 8 EMA 2-bar cross-and-close is the entry/exit trigger
       if (closes.length < 10) return 'neutral'
-      const ema5s = calcEMASeries(closes, 5)
+      const ema5s = calcEMASeries(closes, FAST_EMA)
       const n = closes.length
       const aboveLast = closes[n - 1] > ema5s[n - 1]
       const abovePrev = closes[n - 2] > ema5s[n - 2]
@@ -143,15 +147,15 @@ export function deriveConfluenceSignals(tfDataMap, timeframes) {
   return newStates
 }
 
-// ── Swing tab (4H 5 EMA system) ─────────────────────────────────────────────
+// ── Swing tab (4H 8 EMA system) ─────────────────────────────────────────────
 
-// Auto-detects whether the last two 4H bars closed above or below the 5 EMA
+// Auto-detects whether the last two 4H bars closed above or below the 8 EMA
 export function derive4HSwingSignals(fourHBars) {
   if (!fourHBars) return {}
   const { closes } = fourHBars
   if (closes.length < 8) return {}
 
-  const ema5 = calcEMASeries(closes, 5)
+  const ema5 = calcEMASeries(closes, FAST_EMA)
   const n = closes.length
 
   return {
@@ -165,8 +169,8 @@ export function derive4HSwingSignals(fourHBars) {
 // Auto-detects daily and weekly trend direction for the trend filter panel
 export function derive4HSwingTrendSignals(daily: BarData | null, weekly: BarData | null) {
   if (!daily || !weekly) return {}
-  const dailySeries  = calcEMASeries(daily.closes,  20)
-  const weeklySeries = calcEMASeries(weekly.closes, 20)
+  const dailySeries  = calcEMASeries(daily.closes,  TREND_EMA)
+  const weeklySeries = calcEMASeries(weekly.closes, TREND_EMA)
 
   const map = { bull: 'bull', bear: 'bear', neutral: 'neutral' }
   const d = detectTrend(daily.closes,  dailySeries)
@@ -186,19 +190,19 @@ export function derive4HSwingTrendSignals(daily: BarData | null, weekly: BarData
 export function deriveMarketAndRisk(spyBars: BarData | null, fourHBars: BarData | null) {
   const result: Record<string, any> = {}
 
-  // Market state from SPY 20 EMA slope
+  // Market state from SPY 15 EMA (Dad) slope
   if (spyBars && spyBars.closes.length >= 25) {
-    const spySeries = calcEMASeries(spyBars.closes, 20)
+    const spySeries = calcEMASeries(spyBars.closes, TREND_EMA)
     const marketTrend = detectTrend(spyBars.closes, spySeries)
     if (marketTrend) {
       result.marketConditions = { marketState: marketTrend }
     }
   }
 
-  // Stop placement from 4H bar position vs 5 EMA
+  // Stop placement from 4H bar position vs 8 EMA
   if (fourHBars && fourHBars.closes.length >= 8) {
     const { closes } = fourHBars
-    const ema5 = calcEMASeries(closes, 5)
+    const ema5 = calcEMASeries(closes, FAST_EMA)
     const n = closes.length
     const lastAbove = closes[n - 1] > ema5[n - 1]
     result.riskSetup = {
@@ -284,8 +288,8 @@ export function deriveSwingSignals(daily) {
   }
 
   // Long-term trend direction (daily EMA slope as proxy)
-  const ema20Series = calcEMASeries(closes, 20)
-  const trendSignal = detectTrend(closes, ema20Series, 10)
+  const trendSeries = calcEMASeries(closes, TREND_EMA)
+  const trendSignal = detectTrend(closes, trendSeries, 10)
   const structureSignal = detectStructure(highs, lows, 30)
 
   if (trendSignal != null) {

@@ -22,7 +22,7 @@ const PLAYBOOKS = {
     tagline: 'Market is in bull mode. Play the trend — buy dips to EMA 15 (Dad), not breakouts.',
     play: [
       { ticker: 'QQQ',  name: 'Nasdaq 100',          mult: '1×',  role: 'Core',     col: '#10b981',
-        entry: 'Dip to Dad (EMA 15) while Sister (EMA 5) is rising and price is above Mom (EMA 65). DCA monthly regardless.',
+        entry: 'Dip to Dad (EMA 15) while Sister (EMA 8) is rising and price is above Mom (EMA 65). DCA monthly regardless.',
         exit:  'Close below Brothers (EMA 30) — trim. Close below Mom (EMA 65) — exit entirely.',
         opt: { structure: 'Long Call', dte: '21–30', note: 'Buy dip entries. ATM call at the EMA 15 touch. Let the trend carry it.' } },
       { ticker: 'TQQQ', name: '3× Bull Nasdaq',       mult: '3×',  role: 'Leverage', col: '#34d399', risk: true,
@@ -134,7 +134,7 @@ const PLAYBOOKS = {
         exit:  'SPY below Mom (EMA 65) — reduce. SPY below Grandma (EMA 200) — reassess everything.',
         opt: { structure: 'Iron Condor', dte: '21–30', note: 'Sell premium while market decides. Profit if SPY stays in its current range. ±3–4% OTM wings.' } },
       { ticker: 'QQQ',  name: 'Nasdaq 100',   mult: '1×', role: 'Core',   col: '#fbbf24',
-        entry: 'Hold existing position. Add on dips to EMA 65 only after Sister (EMA 5) has turned upward.',
+        entry: 'Hold existing position. Add on dips to EMA 65 only after Sister (EMA 8) has turned upward.',
         exit:  'QQQ below Grandma (EMA 200) — cut exposure. Shift to SCHD and defensive until regime clears.',
         opt: { structure: 'Iron Condor', dte: '21–30', note: 'Collect theta in choppy regime. Do not buy directional options — no trend to ride.' } },
       { ticker: 'SCHD', name: 'Dividend ETF', mult: '1×', role: 'Income', col: '#fde68a',

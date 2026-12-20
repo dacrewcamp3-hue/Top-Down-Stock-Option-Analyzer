@@ -1,4 +1,5 @@
 import { useEmaNames } from '../utils/emaNames'
+import { FAST_EMA } from '../utils/fastEma'
 import './VerdictPanel.css'
 
 function fmt(price) {
@@ -40,7 +41,7 @@ export default function VerdictPanel({
   qty,
 }) {
   const emaNames = useEmaNames()
-  const e8n  = emaNames[5]
+  const e8n  = emaNames[FAST_EMA]
   const e15n = emaNames[15]
 
   const isCall = direction === 'CALL'

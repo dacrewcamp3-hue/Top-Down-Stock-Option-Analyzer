@@ -2,6 +2,7 @@
 // All return null when there is insufficient data rather than throwing.
 
 import type { ADXResult, MACDResult, VWAPResult, VolumeSpike, BarData } from '../types'
+import { FAST_EMA } from './fastEma'
 
 // ADX (14) with +DI and -DI — "21 Savage" rule: ADX≥21 and +DI≥21 = bull, -DI≥21 = bear
 export function calcADX(highs: number[], lows: number[], closes: number[], period = 14): ADXResult | null {
@@ -99,7 +100,7 @@ export function calcMAStack(closes) {
     { period: 65,  val: ema65Series[ema65Series.length - 1],   role: 'strong',   label: '65',  note: 'Trend Strength' },
     { period: 30,  val: calcEMA(closes, 30), role: 'midfield', label: '30',  note: 'Midfield · Final Decision' },
     { period: 15,  val: calcEMA(closes, 15), role: 'minor',    label: '15',  note: 'Momentum' },
-    { period: 5,   val: calcEMA(closes, 5),  role: 'entry',    label: '5',   note: 'Entry / Exit Only' },
+    { period: FAST_EMA, val: calcEMA(closes, FAST_EMA), role: 'entry', label: String(FAST_EMA), note: 'Entry / Exit Only' },
   ]
 
   let bullCount = 0, bearCount = 0, validCount = 0
@@ -470,10 +471,10 @@ export function calcORBreakRetest(bars5m, bars15m) {
 
   if (!breakDir) {
     const lastClose = c5[c5.length - 1]
-    // Inside range — 5 EMA 2-bar cross-and-close is the entry/exit guide
+    // Inside range — 8 EMA 2-bar cross-and-close is the entry/exit guide
     let ema5Signal = 'neutral'
     if (c5.length >= 10) {
-      const ema5s = calcEMASeries(c5, 5)
+      const ema5s = calcEMASeries(c5, FAST_EMA)
       const n = c5.length
       const aboveLast = c5[n - 1] > ema5s[n - 1]
       const abovePrev = c5[n - 2] > ema5s[n - 2]
@@ -602,7 +603,7 @@ export function classifyPullback(fibLevels, bars) {
     : ((cur - trough) / range) * 100
   retracePct = Math.max(-5, Math.min(105, retracePct))
 
-  const e5Arr  = calcEMASeries(closes, 5)
+  const e5Arr  = calcEMASeries(closes, FAST_EMA)
   const e15Arr = calcEMASeries(closes, 15)
   const e65Arr = calcEMASeries(closes, 65)
   const e5  = e5Arr[n - 1]
@@ -611,7 +612,7 @@ export function classifyPullback(fibLevels, bars) {
   const holds5  = isUptrend ? cur >= e5  : cur <= e5
   const holds15 = isUptrend ? cur >= e15 : cur <= e15
   const holds65 = isUptrend ? cur >= e65 : cur <= e65
-  const emaSupport = holds5 ? '5' : holds15 ? '15' : holds65 ? '65' : null
+  const emaSupport = holds5 ? String(FAST_EMA) : holds15 ? '15' : holds65 ? '65' : null
 
   // Volume character: recent 5-bar average vs prior 15-bar average
   const recent5 = volumes.slice(-5).filter(v => v > 0)
@@ -630,12 +631,12 @@ export function classifyPullback(fibLevels, bars) {
   } else if (retracePct < 23.6) {
     type = 'MICRO'; label = 'MICRO PULLBACK'; color = '#10b981'
     actionLabel = 'HIGHEST CONVICTION'; actionColor = '#10b981'
-    description = `Only ${retracePct.toFixed(0)}% retraced — a micro pullback inside a powerful trend. ${holds5 ? 'The 5 EMA is still intact, confirming strong momentum.' : 'Testing the 5 EMA area.'} ${volumeSignal === 'DECLINING' ? 'Volume drying up on the dip — no distribution pressure, institutions are holding.' : ''} Aggressive traders may enter here; conservative traders look for a 2-bar close confirmation.`
+    description = `Only ${retracePct.toFixed(0)}% retraced — a micro pullback inside a powerful trend. ${holds5 ? 'The 8 EMA is still intact, confirming strong momentum.' : 'Testing the 8 EMA area.'} ${volumeSignal === 'DECLINING' ? 'Volume drying up on the dip — no distribution pressure, institutions are holding.' : ''} Aggressive traders may enter here; conservative traders look for a 2-bar close confirmation.`
   } else if (retracePct < 38.2) {
     type = 'TIGHT'; label = 'TIGHT PULLBACK'; color = '#34d399'
     actionLabel = holds15 ? 'WATCH FOR ENTRY' : 'WAIT — EMA TEST'
     actionColor = holds15 ? '#34d399' : '#f59e0b'
-    description = `${retracePct.toFixed(0)}% pullback into the 23.6–38.2% Fibonacci zone. ${isUptrend ? 'Bulls' : 'Bears'} remain in clear control. ${holds5 ? 'The 5 EMA is holding as support.' : holds15 ? 'The 15 EMA is providing support — a classic continuation entry zone.' : 'No EMA support yet; wait for a 2-bar reclaim before entering.'} ${volumeSignal === 'DECLINING' ? 'Volume declining on the dip confirms no distribution pressure.' : ''}`
+    description = `${retracePct.toFixed(0)}% pullback into the 23.6–38.2% Fibonacci zone. ${isUptrend ? 'Bulls' : 'Bears'} remain in clear control. ${holds5 ? 'The 8 EMA is holding as support.' : holds15 ? 'The 15 EMA is providing support — a classic continuation entry zone.' : 'No EMA support yet; wait for a 2-bar reclaim before entering.'} ${volumeSignal === 'DECLINING' ? 'Volume declining on the dip confirms no distribution pressure.' : ''}`
   } else if (retracePct < 50) {
     type = 'NORMAL'; label = 'NORMAL PULLBACK'; color = '#a3e635'
     actionLabel = holds15 ? 'PRIME ENTRY ZONE' : 'WAIT FOR CONFIRM'
@@ -1113,11 +1114,11 @@ export function detectDoublePatterns(highs, lows, closes, timestamps = null, loo
   return { doubleTop, doubleBottom }
 }
 
-// ── Weekly alignment using weekly EMA 5 / EMA 15 ─────────────────────────────
+// ── Weekly alignment using weekly EMA 8 / EMA 15 ─────────────────────────────
 export function calcWeeklyAlignment(closes, highs, lows) {
   const n = closes.length
   if (n < 16) return null
-  const e5  = calcEMASeries(closes, 5)
+  const e5  = calcEMASeries(closes, FAST_EMA)
   const e15 = calcEMASeries(closes, 15)
   const price    = closes[n - 1]
   const curEma5  = e5[n - 1]

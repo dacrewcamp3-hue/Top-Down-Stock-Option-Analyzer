@@ -1,6 +1,7 @@
 import { useMemo, useState, useRef, useEffect } from 'react'
 import { calcSMC } from '../utils/indicators'
 import { useEmaNames } from '../utils/emaNames'
+import { FAST_EMA } from '../utils/fastEma'
 import './PriceChart.css'
 
 // SVG layout constants
@@ -194,7 +195,7 @@ function ChartPlaybook({ timeframe, closes, highs, lows, bos, choch, reversals }
   const n   = closes.length
   const px  = closes[n - 1]
   const pf  = v => v != null && isFinite(v) ? (+v).toFixed(2) : '—'
-  const e5  = calcEMA(closes, 5)[n - 1]
+  const e5  = calcEMA(closes, FAST_EMA)[n - 1]
   const e15 = calcEMA(closes, 15)[n - 1]
   const e30 = calcEMA(closes, 30)[n - 1]
   const e65 = calcEMA(closes, 65)[n - 1]
@@ -257,7 +258,7 @@ function ChartPlaybook({ timeframe, closes, highs, lows, bos, choch, reversals }
     look = 'your entry trigger'
     const aboveE5 = px > e5
     body = <>
-      <PBStat label="ENTRY BIAS" value={aboveE5 ? 'above EMA5 — long side' : 'below EMA5 — short side'} color={aboveE5 ? 'var(--clr-bull)' : 'var(--clr-bear)'} />
+      <PBStat label="ENTRY BIAS" value={aboveE5 ? 'above EMA8 — long side' : 'below EMA8 — short side'} color={aboveE5 ? 'var(--clr-bull)' : 'var(--clr-bear)'} />
       <PBStat label="TRIGGER" value={`watch a 5M rejection ${aboveE5 ? 'off support' : 'off resistance'} to pull the trigger`} />
     </>
   } else {
@@ -308,17 +309,30 @@ export default function PriceChart({
   const [drawTool,      setDrawTool]      = useState('none')  // 'none'|'hline'|'trend'|'erase'
   const [drawings,      setDrawings]      = useState({})       // keyed by `${title}-${timeframe}`
   const [draftLine,     setDraftLine]     = useState(null)     // in-progress trendline {x1,y1,x2,y2}
-  const [showEntryEmas, setShowEntryEmas] = useState(true)     // EMA 5, 15, 30
+  const [showEntryEmas, setShowEntryEmas] = useState(true)     // EMA 8, 15, 30
   const [showTrendEmas, setShowTrendEmas] = useState(true)     // EMA 65, 200
   const [showFib,       setShowFib]       = useState(true)     // Fibonacci levels
   const [showRSI,         setShowRSI]         = useState(true)     // RSI sub-panel
   const [showAllPatterns, setShowAllPatterns] = useState(true)     // all patterns vs. ≥75% win-rate only
-  const [useHA,         setUseHA]         = useState(false)
+  const [useHA,         setUseHA]         = useState(true)   // Heikin-Ashi candles by default (display only)
   const [anchoredVwaps, setAnchoredVwaps] = useState([])  // [{anchorIdx, color, label}]
   const [showRS,        setShowRS]        = useState(false)
   const [showSweeps,    setShowSweeps]    = useState(false)
   const [showOBs,       setShowOBs]       = useState(false)
   const [showTools,     setShowTools]     = useState(false)
+  const toolsRef = useRef(null)
+  // Chart tools panel: Escape or a click anywhere outside it closes the panel
+  useEffect(() => {
+    if (!showTools) return
+    const onKey  = e => { if (e.key === 'Escape') setShowTools(false) }
+    const onDown = e => { if (toolsRef.current && !toolsRef.current.contains(e.target)) setShowTools(false) }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('mousedown', onDown)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('mousedown', onDown)
+    }
+  }, [showTools])
 
   const svgRef         = useRef(null)
   const userClosedRSI  = useRef(false)
@@ -408,29 +422,32 @@ export default function PriceChart({
 
     // Heikin-Ashi — computed from full history so HA open is properly seeded
     const ha = calcHeikinAshi(opens, highs, lows, closes)
-    const c  = useHA ? Array.from(ha.haC.slice(s, endIdx)) : Array.from(closes.slice(s, endIdx))
-    const h  = useHA ? Array.from(ha.haH.slice(s, endIdx)) : Array.from(highs.slice(s, endIdx))
-    const l  = useHA ? Array.from(ha.haL.slice(s, endIdx)) : Array.from(lows.slice(s, endIdx))
-    const o  = useHA ? Array.from(ha.haO.slice(s, endIdx)) : Array.from(opens.slice(s, endIdx))
-    // Real OHLCV — always used for pattern detection regardless of display mode.
-    // HA smoothing distorts candle bodies so classic 2/3-bar patterns become inaccurate.
+    // Real OHLCV — used for EVERY signal, level and marker regardless of display mode
+    // (EMA 2-bar crosses, 5M sniper, VWAP crosses, pullbacks, order blocks, divergences,
+    // pre-market H/L, volume profile, patterns). HA smoothing would shift all of them.
     const rc = Array.from(closes.slice(s, endIdx))
     const rh = Array.from(highs.slice(s, endIdx))
     const rl = Array.from(lows.slice(s, endIdx))
     const ro = Array.from(opens.slice(s, endIdx))
+    const c = rc, h = rh, l = rl, o = ro
+    // Display candles — Heikin-Ashi when enabled. DRAWING ONLY (candle bodies, wicks, volume colour).
+    const candleC = useHA ? Array.from(ha.haC.slice(s, endIdx)) : rc
+    const candleH = useHA ? Array.from(ha.haH.slice(s, endIdx)) : rh
+    const candleL = useHA ? Array.from(ha.haL.slice(s, endIdx)) : rl
+    const candleO = useHA ? Array.from(ha.haO.slice(s, endIdx)) : ro
     const v  = (volumes    ?? []).slice(s, endIdx)
     const ts = (timestamps ?? []).slice(s, endIdx)
 
     // EMAs seeded from full history so values are stable regardless of zoom window
-    const e5   = calcEMA(closes, 5).slice(s, endIdx)
+    const e5   = calcEMA(closes, FAST_EMA).slice(s, endIdx)
     const e15  = calcEMA(closes, 15).slice(s, endIdx)
     const e30  = calcEMA(closes, 30).slice(s, endIdx)
     const e65  = calcEMA(closes, 65).slice(s, endIdx)
     const e200 = calcEMA(closes, 200).slice(s, endIdx)
 
     // Range with ATR-based padding so candles never crowd the top/bottom edges
-    const rawMin = Math.min(...l)
-    const rawMax = Math.max(...h)
+    const rawMin = Math.min(...candleL)
+    const rawMax = Math.max(...candleH)
     const atrPad = (rawMax - rawMin) * 0.07
     const priceMin = rawMin - atrPad
     const priceMax = rawMax + atrPad
@@ -885,7 +902,7 @@ export default function PriceChart({
       }
     }
 
-    // ── EMA 5 two-bar cross signals — entry & exit markers ───────────────────
+    // ── EMA 8 two-bar cross signals — entry & exit markers ───────────────────
     const ema5Crosses = []
     for (let i = 2; i < nb; i++) {
       const aboveCurr = c[i]     > e5[i]
@@ -895,7 +912,7 @@ export default function PriceChart({
       const crossVolOk = volAvgArr[i] <= 0 || v[i] >= volAvgArr[i]
 
       if (aboveCurr && abovePrev && !above2 && crossVolOk) {
-        // 2-bar confirmed bull: both bars above EMA 5, previous was below → ENTRY
+        // 2-bar confirmed bull: both bars above EMA 8, previous was below → ENTRY
         const yBase = yOf(Math.min(l[i - 1], l[i]))
         ema5Crosses.push({
           kind: 'bull', i,
@@ -905,7 +922,7 @@ export default function PriceChart({
           labelY: Math.min(yBase + 22, PH - 2),
         })
       } else if (!aboveCurr && !abovePrev && above2 && crossVolOk) {
-        // 2-bar confirmed bear: both bars below EMA 5, previous was above → EXIT
+        // 2-bar confirmed bear: both bars below EMA 8, previous was above → EXIT
         const yBase = yOf(Math.max(h[i - 1], h[i]))
         ema5Crosses.push({
           kind: 'bear', i,
@@ -1337,7 +1354,7 @@ export default function PriceChart({
       return pts.length > 1 ? pts.join(' ') : null
     })
 
-    return { c, h, l, o, v, ts, nb, s, e5, e15, e30, e65, e200, vwapArr, vwapSegments,
+    return { c, h, l, o, candleC, candleH, candleL, candleO, v, ts, nb, s, e5, e15, e30, e65, e200, vwapArr, vwapSegments,
       priceMin, priceMax, volMax, pw, ph, xOf, yOf, bw, toPoints, toSegments,
       yTicks, xLabels, weekSeps, reversals, gapBands, smcData, isToday, totalSlots,
       profBins, profMax, pocIdx, priceRange, volAvgPoints, ema5Crosses,
@@ -1538,21 +1555,21 @@ export default function PriceChart({
   )
   if (!d) return <div className="pc-wrap pc-empty">Not enough price bars to render chart.</div>
 
-  const { c, h, l, o, v, ts, nb, e5, e15, e30, e65, e200, vwapArr, vwapSegments,
+  const { h, l, v, ts, nb, e5, e15, e30, e65, e200, vwapArr, vwapSegments,
     xOf, yOf, bw, toPoints, toSegments, yTicks, xLabels, weekSeps, reversals, gapBands, smcData, isToday,
     profBins, profMax, pocIdx, priceRange, volAvgPoints, ema5Crosses,
     volSpikes, prevDayH, prevDayL, vwapCrosses,
     goldDeathCrosses, trendState,
     preMarketSet, sessionOpens, rsiArr, srZones, atr14, pmHigh, pmLow,
     orderBlocks, rsiDivs, rsLinePoints, confluenceZones, anchoredVwapLines,
-    compareSegments, compareDir } = d
+    compareSegments, compareDir, candleC, candleH, candleL, candleO } = d
 
   // High-confidence filter: show only patterns with ≥75% win rate by default
   const displayReversals = showAllPatterns ? reversals : reversals.filter(r => r.rate >= 75)
   const signalBarSet = new Set(displayReversals.map(r => r.barI))
 
   // Use real closes (not Heikin-Ashi) for the price label and day-change % so the chart
-  // topbar matches the app header and trading platforms. HA prices (c[]) are only for drawing.
+  // topbar matches the app header and trading platforms. HA prices (candleC/H/L/O) are only for drawing.
   const isIntraTf  = ['4H', '1H', '15M', '5M'].includes(timeframe)
   const endIdx     = d.s + nb
   const lastClose  = closes[endIdx - 1]    // real close of the last visible bar (for chart line position)
@@ -1731,6 +1748,7 @@ export default function PriceChart({
             <span style={{ color: dispChg >= 0 ? '#10b981' : '#ef4444', fontWeight: 700 }}>{dispChg >= 0 ? '+' : ''}{dispChg.toFixed(2)}%</span>
           </div>
 
+          <div ref={toolsRef} style={{ position: 'relative', display: 'flex' }}>
           <button title={showTools ? 'Close tools panel' : 'Tools & overlays'}
             onClick={() => setShowTools(v => !v)}
             style={{
@@ -1739,6 +1757,126 @@ export default function PriceChart({
               color: showTools ? '#60a5fa' : '#3a5a7a',
               borderRadius: 4, padding: '2px 8px', fontSize: 12, cursor: 'pointer', fontWeight: 700,
             }}>⚙</button>
+          {/* ── Floating Tools Panel — shown when ⚙ is active ── */}
+          {showTools && (
+            <div style={{
+              position: 'absolute', top: 'calc(100% + 6px)', right: 0, zIndex: 200,
+              background: '#020c18', border: '1px solid #1e3a5f', borderRadius: 6,
+              padding: '8px 10px', display: 'flex', flexWrap: 'wrap', gap: 5,
+              minWidth: 200, maxWidth: 340, boxShadow: '0 8px 24px rgba(0,0,0,0.7)',
+            }}>
+              <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+                <span style={{ fontSize: 9, fontWeight: 800, color: '#3a5a7a', letterSpacing: '0.6px' }}>CHART TOOLS</span>
+                <button title="Close (Esc)" aria-label="Close chart tools" onClick={() => setShowTools(false)} style={{
+                  background: 'transparent', border: '1px solid #1e2d45', color: '#8ab0cc',
+                  borderRadius: 4, padding: '0 7px', fontSize: 12, lineHeight: 1.5, cursor: 'pointer', fontWeight: 700,
+                }}>✕</button>
+              </div>
+              {[
+                { id: 'hline', icon: '—', tip: 'Horizontal line — click chart to place' },
+                { id: 'trend', icon: '╱', tip: 'Trendline — click + drag' },
+                { id: 'erase', icon: '✕', tip: 'Eraser — click a line to delete' },
+              ].map(t => (
+                <button key={t.id} title={t.tip}
+                  onClick={() => setDrawTool(prev => prev === t.id ? 'none' : t.id)}
+                  style={{
+                    background: drawTool === t.id ? '#1e3a5f' : 'transparent',
+                    border: `1px solid ${drawTool === t.id ? '#3b82f6' : '#1e2d45'}`,
+                    color: drawTool === t.id ? '#60a5fa' : '#3a5a7a',
+                    borderRadius: 4, padding: '2px 8px', fontSize: 13,
+                    cursor: 'pointer', fontWeight: 700, lineHeight: 1.4,
+                  }}>{t.icon}</button>
+              ))}
+              <span style={{ width: '100%', height: 1, background: '#0e1e30', margin: '2px 0' }} />
+              <button title={`Toggle entry EMAs (${FAST_EMA} · 15 · 30)`} onClick={() => setShowEntryEmas(v => !v)} style={{
+                background: showEntryEmas ? '#0c1e10' : 'transparent',
+                border: `1px solid ${showEntryEmas ? '#10b981' : '#1e2d45'}`,
+                color: showEntryEmas ? '#10b981' : '#3a5a7a',
+                borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+              }}>E-Fast</button>
+              <button title="Toggle trend EMAs (65 · 200)" onClick={() => setShowTrendEmas(v => !v)} style={{
+                background: showTrendEmas ? '#12100a' : 'transparent',
+                border: `1px solid ${showTrendEmas ? '#eab308' : '#1e2d45'}`,
+                color: showTrendEmas ? '#eab308' : '#3a5a7a',
+                borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+              }}>E-Trend</button>
+              {fibLines.length > 0 && (
+                <button title="Toggle Fibonacci levels" onClick={() => setShowFib(v => !v)} style={{
+                  background: showFib ? '#110e00' : 'transparent',
+                  border: `1px solid ${showFib ? '#c8a830' : '#1e2d45'}`,
+                  color: showFib ? '#c8a830' : '#3a5a7a',
+                  borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+                }}>Fib</button>
+              )}
+              <button title="Toggle RSI sub-panel" onClick={() => {
+                setShowRSI(v => {
+                  if (v) userClosedRSI.current = true
+                  else   userClosedRSI.current = false
+                  return !v
+                })
+              }} style={{
+                background: showRSI ? '#060d1a' : 'transparent',
+                border: `1px solid ${showRSI ? '#60a5fa' : '#1e2d45'}`,
+                color: showRSI ? '#60a5fa' : '#3a5a7a',
+                borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+              }}>RSI</button>
+              <button title={useHA ? 'Heikin-Ashi active — click for OHLC' : 'OHLC active — click for Heikin-Ashi'}
+                onClick={() => setUseHA(v => !v)} style={{
+                  background: useHA ? '#0a0a1e' : 'transparent',
+                  border: `1px solid ${useHA ? '#6366f1' : '#1e2d45'}`,
+                  color: useHA ? '#818cf8' : '#3a5a7a',
+                  borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+                }}>HA</button>
+              {spyCloses?.length > 0 && (
+                <button title="Relative Strength vs SPY" onClick={() => setShowRS(v => !v)} style={{
+                  background: showRS ? '#0e1205' : 'transparent',
+                  border: `1px solid ${showRS ? '#84cc16' : '#1e2d45'}`,
+                  color: showRS ? '#a3e635' : '#3a5a7a',
+                  borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+                }}>RS</button>
+              )}
+              {anchoredVwaps.length > 0 && (
+                <button title="Clear anchored VWAPs" onClick={() => setAnchoredVwaps([])} style={{
+                  background: 'transparent', border: '1px solid #1e2d45', color: '#a78bfa',
+                  borderRadius: 4, padding: '2px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+                }}>A-VWAP ✕</button>
+              )}
+              <button title={showAllPatterns ? 'All patterns — click for ★ only' : 'High-confidence (≥75%) — click for all'}
+                onClick={() => setShowAllPatterns(v => !v)} style={{
+                  background: showAllPatterns ? '#0e0e1a' : 'transparent',
+                  border: `1px solid ${showAllPatterns ? '#a78bfa' : '#1e2d45'}`,
+                  color: showAllPatterns ? '#a78bfa' : '#3a5a7a',
+                  borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+                }}>Pats {showAllPatterns ? 'All' : '★'}</button>
+              <span style={{ width: '100%', height: 1, background: '#0e1e30', margin: '2px 0' }} />
+              <button title="SMC liquidity sweeps (on/off)" onClick={() => setShowSweeps(v => !v)} style={{
+                background: showSweeps ? '#100e1a' : 'transparent',
+                border: `1px solid ${showSweeps ? '#a78bfa' : '#1e2d45'}`,
+                color: showSweeps ? '#a78bfa' : '#3a5a7a',
+                borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+              }}>Sweeps</button>
+              <button title="SMC order blocks (on/off)" onClick={() => setShowOBs(v => !v)} style={{
+                background: showOBs ? '#0a1118' : 'transparent',
+                border: `1px solid ${showOBs ? '#22d3ee' : '#1e2d45'}`,
+                color: showOBs ? '#22d3ee' : '#3a5a7a',
+                borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+              }}>Blks</button>
+              {curLines.length > 0 && (
+                <button onClick={() => setDrawings(prev => ({ ...prev, [curKey]: [] }))} style={{
+                  background: 'transparent', border: '1px solid #1e2d45', color: '#3a5a7a',
+                  borderRadius: 4, padding: '2px 8px', fontSize: 11, cursor: 'pointer',
+                }}>Clear Lines</button>
+              )}
+              {drawTool !== 'none' && (
+                <div style={{ width: '100%', fontSize: 9, color: '#3a5a7a', paddingTop: 3 }}>
+                  {drawTool === 'hline' ? 'Click chart to place line' :
+                   drawTool === 'trend' ? 'Click + drag to draw trendline' : 'Click line to erase'}
+                </div>
+              )}
+            </div>
+          )}
+
+          </div>
 
 
           <div className="pc-zoom-ctrl" style={{ marginLeft: 0 }}>
@@ -1753,118 +1891,6 @@ export default function PriceChart({
           </div>
         </div>
       </div>
-
-      {/* ── Floating Tools Panel — shown when ⚙ is active ── */}
-      {showTools && (
-        <div style={{
-          position: 'absolute', top: 42, right: 12, zIndex: 200,
-          background: '#020c18', border: '1px solid #1e3a5f', borderRadius: 6,
-          padding: '8px 10px', display: 'flex', flexWrap: 'wrap', gap: 5,
-          minWidth: 200, maxWidth: 340, boxShadow: '0 8px 24px rgba(0,0,0,0.7)',
-        }}>
-          {[
-            { id: 'hline', icon: '—', tip: 'Horizontal line — click chart to place' },
-            { id: 'trend', icon: '╱', tip: 'Trendline — click + drag' },
-            { id: 'erase', icon: '✕', tip: 'Eraser — click a line to delete' },
-          ].map(t => (
-            <button key={t.id} title={t.tip}
-              onClick={() => setDrawTool(prev => prev === t.id ? 'none' : t.id)}
-              style={{
-                background: drawTool === t.id ? '#1e3a5f' : 'transparent',
-                border: `1px solid ${drawTool === t.id ? '#3b82f6' : '#1e2d45'}`,
-                color: drawTool === t.id ? '#60a5fa' : '#3a5a7a',
-                borderRadius: 4, padding: '2px 8px', fontSize: 13,
-                cursor: 'pointer', fontWeight: 700, lineHeight: 1.4,
-              }}>{t.icon}</button>
-          ))}
-          <span style={{ width: '100%', height: 1, background: '#0e1e30', margin: '2px 0' }} />
-          <button title="Toggle entry EMAs (5 · 15 · 30)" onClick={() => setShowEntryEmas(v => !v)} style={{
-            background: showEntryEmas ? '#0c1e10' : 'transparent',
-            border: `1px solid ${showEntryEmas ? '#10b981' : '#1e2d45'}`,
-            color: showEntryEmas ? '#10b981' : '#3a5a7a',
-            borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
-          }}>E-Fast</button>
-          <button title="Toggle trend EMAs (65 · 200)" onClick={() => setShowTrendEmas(v => !v)} style={{
-            background: showTrendEmas ? '#12100a' : 'transparent',
-            border: `1px solid ${showTrendEmas ? '#eab308' : '#1e2d45'}`,
-            color: showTrendEmas ? '#eab308' : '#3a5a7a',
-            borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
-          }}>E-Trend</button>
-          {fibLines.length > 0 && (
-            <button title="Toggle Fibonacci levels" onClick={() => setShowFib(v => !v)} style={{
-              background: showFib ? '#110e00' : 'transparent',
-              border: `1px solid ${showFib ? '#c8a830' : '#1e2d45'}`,
-              color: showFib ? '#c8a830' : '#3a5a7a',
-              borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
-            }}>Fib</button>
-          )}
-          <button title="Toggle RSI sub-panel" onClick={() => {
-            setShowRSI(v => {
-              if (v) userClosedRSI.current = true
-              else   userClosedRSI.current = false
-              return !v
-            })
-          }} style={{
-            background: showRSI ? '#060d1a' : 'transparent',
-            border: `1px solid ${showRSI ? '#60a5fa' : '#1e2d45'}`,
-            color: showRSI ? '#60a5fa' : '#3a5a7a',
-            borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
-          }}>RSI</button>
-          <button title={useHA ? 'Heikin-Ashi active — click for OHLC' : 'OHLC active — click for Heikin-Ashi'}
-            onClick={() => setUseHA(v => !v)} style={{
-              background: useHA ? '#0a0a1e' : 'transparent',
-              border: `1px solid ${useHA ? '#6366f1' : '#1e2d45'}`,
-              color: useHA ? '#818cf8' : '#3a5a7a',
-              borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
-            }}>HA</button>
-          {spyCloses?.length > 0 && (
-            <button title="Relative Strength vs SPY" onClick={() => setShowRS(v => !v)} style={{
-              background: showRS ? '#0e1205' : 'transparent',
-              border: `1px solid ${showRS ? '#84cc16' : '#1e2d45'}`,
-              color: showRS ? '#a3e635' : '#3a5a7a',
-              borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
-            }}>RS</button>
-          )}
-          {anchoredVwaps.length > 0 && (
-            <button title="Clear anchored VWAPs" onClick={() => setAnchoredVwaps([])} style={{
-              background: 'transparent', border: '1px solid #1e2d45', color: '#a78bfa',
-              borderRadius: 4, padding: '2px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
-            }}>A-VWAP ✕</button>
-          )}
-          <button title={showAllPatterns ? 'All patterns — click for ★ only' : 'High-confidence (≥75%) — click for all'}
-            onClick={() => setShowAllPatterns(v => !v)} style={{
-              background: showAllPatterns ? '#0e0e1a' : 'transparent',
-              border: `1px solid ${showAllPatterns ? '#a78bfa' : '#1e2d45'}`,
-              color: showAllPatterns ? '#a78bfa' : '#3a5a7a',
-              borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
-            }}>Pats {showAllPatterns ? 'All' : '★'}</button>
-          <span style={{ width: '100%', height: 1, background: '#0e1e30', margin: '2px 0' }} />
-          <button title="SMC liquidity sweeps (on/off)" onClick={() => setShowSweeps(v => !v)} style={{
-            background: showSweeps ? '#100e1a' : 'transparent',
-            border: `1px solid ${showSweeps ? '#a78bfa' : '#1e2d45'}`,
-            color: showSweeps ? '#a78bfa' : '#3a5a7a',
-            borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
-          }}>Sweeps</button>
-          <button title="SMC order blocks (on/off)" onClick={() => setShowOBs(v => !v)} style={{
-            background: showOBs ? '#0a1118' : 'transparent',
-            border: `1px solid ${showOBs ? '#22d3ee' : '#1e2d45'}`,
-            color: showOBs ? '#22d3ee' : '#3a5a7a',
-            borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
-          }}>Blks</button>
-          {curLines.length > 0 && (
-            <button onClick={() => setDrawings(prev => ({ ...prev, [curKey]: [] }))} style={{
-              background: 'transparent', border: '1px solid #1e2d45', color: '#3a5a7a',
-              borderRadius: 4, padding: '2px 8px', fontSize: 11, cursor: 'pointer',
-            }}>Clear Lines</button>
-          )}
-          {drawTool !== 'none' && (
-            <div style={{ width: '100%', fontSize: 9, color: '#3a5a7a', paddingTop: 3 }}>
-              {drawTool === 'hline' ? 'Click chart to place line' :
-               drawTool === 'trend' ? 'Click + drag to draw trendline' : 'Click line to erase'}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* ── Insight banner — surfaces key signals automatically ── */}
       {d?.rsiDivs?.length > 0 && (() => {
@@ -2209,7 +2235,7 @@ export default function PriceChart({
           </g>
         )}
 
-        {/* ── 5M Sniper Entry Signals — EMA 5 touch after ORB break ── */}
+        {/* ── 5M Sniper Entry Signals — EMA 8 touch after ORB break ── */}
         {timeframe === '5M' && orbHigh != null && orbLow != null && (() => {
           const lastClose = d.c[nb - 1]
           const isBull = lastClose != null && lastClose > orbHigh
@@ -2223,7 +2249,7 @@ export default function PriceChart({
               continue
             }
             if (isBull) {
-              // Wick touched within 0.15% of EMA 5, close still above EMA 5 and above ORH
+              // Wick touched within 0.15% of EMA 8, close still above EMA 8 and above ORH
               if (d.l[i] <= e5v * 1.0015 && d.c[i] > e5v && d.c[i] > orbHigh) {
                 signals.push({ i, kind: 'bull' })
               }
@@ -2496,7 +2522,7 @@ export default function PriceChart({
             strokeWidth="1.8" strokeLinejoin="round" />
         ))}
 
-        {/* EMA 5 — pro mode only */}
+        {/* EMA 8 — pro mode only */}
         {showEntryEmas && toSegments(e5).map((pts, i) => (
           <polyline key={`e5-${i}`} points={pts} fill="none" stroke="#f472b6"
             strokeWidth="2.2" strokeLinejoin="round" />
@@ -2577,8 +2603,8 @@ export default function PriceChart({
         })()}
 
         {/* ── Candles ── */}
-        {c.map((cv, i) => {
-          const ov      = o[i] ?? cv
+        {candleC.map((cv, i) => {
+          const ov      = candleO[i] ?? cv
           const bull    = cv >= ov
           const col     = bull ? '#00c77a' : '#ff4d4d'
           const wickCol = bull ? '#00a865' : '#cc3333'
@@ -2588,7 +2614,7 @@ export default function PriceChart({
           const isPre   = showPreMarket && preMarketSet.has(i)
           return (
             <g key={i}>
-              <line x1={cx} y1={yOf(h[i])} x2={cx} y2={yOf(l[i])}
+              <line x1={cx} y1={yOf(candleH[i])} x2={cx} y2={yOf(candleL[i])}
                 stroke={wickCol} strokeWidth="1.2" opacity={isPre ? 0.35 : 1.0} />
               <rect x={cx - bw / 2} y={bodyTop} width={bw} height={bodyH}
                 fill={col} opacity={isPre ? 0.45 : 1.0} rx="0.5" />
@@ -2728,7 +2754,7 @@ export default function PriceChart({
 
         {/* Reversal column glows — subtle background, no text badges */}
 
-        {/* ── EMA 5 two-bar cross markers (entry/exit signals) ── */}
+        {/* ── EMA 8 two-bar cross markers (entry/exit signals) ── */}
         {ema5Crosses.map((sig, i) => {
           const col    = sig.kind === 'bull' ? '#10b981' : '#ef4444'
           const shadow = sig.kind === 'bull' ? 'rgba(16,185,129,0.08)' : 'rgba(239,68,68,0.08)'
@@ -2860,7 +2886,7 @@ export default function PriceChart({
 
         {/* ── Volume bars ── */}
         {v.map((vv, i) => {
-          const bull     = c[i] >= (o[i] ?? c[i])
+          const bull     = candleC[i] >= (candleO[i] ?? candleC[i])
           const barH     = Math.max(1, (vv / d.volMax) * VH)
           const isSignal = signalBarSet.has(i)
           const isPre    = showPreMarket && preMarketSet.has(i)

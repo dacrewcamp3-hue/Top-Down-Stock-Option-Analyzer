@@ -5,6 +5,7 @@ import { useMemo, useState, useEffect, useRef } from 'react'
 import { generateRecommendations, generateSpreads } from '../utils/fetchOptions'
 import { classifyPullback, calcATR } from '../utils/indicators'
 import { useEmaNames } from '../utils/emaNames'
+import { FAST_EMA } from '../utils/fastEma'
 import { runBacktest } from '../utils/runBacktest'
 import { calcConditionalWinRate } from '../utils/calcConditionalWinRate'
 import { getUpcomingEvents } from '../utils/economicCalendar'
@@ -588,7 +589,7 @@ function GateLock({ direction, confluenceResult, weeklyAlign, swingResult, orbRe
 
   if (!direction || direction === 'NO TRADE') return null
 
-  const e8n      = emaNames[5]
+  const e8n      = emaNames[FAST_EMA]
   const e15n     = emaNames[15]
   const isCall   = direction === 'CALL'
 
@@ -667,7 +668,7 @@ function GateLock({ direction, confluenceResult, weeklyAlign, swingResult, orbRe
         {[
           { num: '1', name: 'WEEKLY',  state: g1State, label: g1Label, sub: g1Sub, tip: 'Gate 1 — Weekly Structure: The weekly chart must be net bullish (more bull signals than bear). RSI ≥ 44 is the momentum threshold. If locked, you are trading against institutional money — no entries.' },
           { num: '2', name: 'DAILY',   state: g2State, label: g2Label, sub: g2Sub, tip: 'Gate 2 — Daily Momentum: The daily chart must be net bullish (more daily bull signals than bear signals). Any combination of aligned daily indicators satisfies this gate. Locked = the daily is net against the signal direction.' },
-          { num: '3', name: 'ENTRY',   state: g3State, label: g3Label, sub: g3Sub, tip: `Gate 3 — Entry Trigger: The intraday go-signal. TRIGGERED when: 2 consecutive 4H bars close on the right side of ${e8n} (EMA 5), OR an ORB ENTER/RECAPTURED signal confirms. PARTIAL (forming) when: 4H 1-bar in direction, ORB BREAK/RETEST in progress, or VWAP 2-bar cross. All three gates green = TRADE UNLOCKED.` },
+          { num: '3', name: 'ENTRY',   state: g3State, label: g3Label, sub: g3Sub, tip: `Gate 3 — Entry Trigger: The intraday go-signal. TRIGGERED when: 2 consecutive 4H bars close on the right side of ${e8n} (EMA 8), OR an ORB ENTER/RECAPTURED signal confirms. PARTIAL (forming) when: 4H 1-bar in direction, ORB BREAK/RETEST in progress, or VWAP 2-bar cross. All three gates green = TRADE UNLOCKED.` },
         ].map((g, i) => {
           const s = gStyle(g.state)
           return (
@@ -787,7 +788,7 @@ function SignalIntel({
   if (direction && direction !== 'NO TRADE') {
     if (!g1Pass) missingGates.push({ label: 'Weekly trend', need: `flip to ${isCall ? 'BULLISH' : 'BEARISH'}` })
     if (!g2Pass) missingGates.push({ label: 'Daily gate',   need: 'daily EMA alignment' })
-    if (!g3Pass) missingGates.push({ label: '4H trigger',   need: g3Partial ? '1 more 4H bar above EMA5' : '2 consecutive 4H bars above EMA5' })
+    if (!g3Pass) missingGates.push({ label: '4H trigger',   need: g3Partial ? '1 more 4H bar above EMA8' : '2 consecutive 4H bars above EMA8' })
   }
   const isOneAway = missingGates.length === 1
 
@@ -2313,7 +2314,7 @@ function TradeInvalidationCard({ direction, adxSignal, fibLevels, currentPrice }
   if (!direction || direction === 'NO TRADE') return null
   const isCall = direction === 'CALL'
   const items = [
-    `4H bar closes ${isCall ? 'below' : 'above'} EMA5`,
+    `4H bar closes ${isCall ? 'below' : 'above'} EMA8`,
     adxSignal?.adx != null
       ? `ADX drops below 21 (currently ${adxSignal.adx.toFixed(0)})`
       : 'ADX drops below 21',
@@ -2403,7 +2404,7 @@ function NextTriggerCountdown({ swingResult, orbRetest, direction }) {
       <span className="tb-countdown-icon">⏳</span>
       <div className="tb-countdown-body">
         <div className="tb-countdown-main">
-          Gate 3 needs {barsNeeded} more 4H bar{barsNeeded > 1 ? 's' : ''} {isCall ? 'above' : 'below'} EMA5
+          Gate 3 needs {barsNeeded} more 4H bar{barsNeeded > 1 ? 's' : ''} {isCall ? 'above' : 'below'} EMA8
         </div>
         <div className="tb-countdown-time">
           Next 4H close in ~{hrs > 0 ? `${hrs}h ` : ''}{mins}m (ET)

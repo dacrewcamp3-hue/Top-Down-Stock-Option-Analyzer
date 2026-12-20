@@ -11,6 +11,7 @@
 
 import { calcEMASeries, calcRSI, calcMACD, calcADX } from './indicators'
 import { bsPrice } from './fetchOptions'
+import { FAST_EMA } from './fastEma'
 
 // ── Week key ──────────────────────────────────────────────────────────────────
 function getWeekKey(unixSec) {
@@ -86,7 +87,7 @@ function confluenceAt(closes, highs, lows) {
   }
 
   if (n >= 10) {
-    const ema5s = calcEMASeries(closes, 5)
+    const ema5s = calcEMASeries(closes, FAST_EMA)
     const la = closes[n - 1] > ema5s[n - 1]
     const pa = closes[n - 2] > ema5s[n - 2]
     if (la && pa)   bull++

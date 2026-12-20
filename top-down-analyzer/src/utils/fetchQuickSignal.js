@@ -4,6 +4,7 @@
 
 import { calcORBreakRetest } from './indicators'
 import { mapInBatches } from './batch'
+import { FAST_EMA } from './fastEma'
 
 const BASE = '/yf-api/v8/finance/chart'
 
@@ -81,7 +82,7 @@ export async function fetchQuickSignal(ticker) {
 
     // Weekly indicators
     const wRSI    = rsiLast(wc)
-    const wEMA5   = ema(wc, 5)[wn - 1]
+    const wEMA5   = ema(wc, FAST_EMA)[wn - 1]
     const wEMA15  = ema(wc, 15)[wn - 1]
     const wEMA12  = ema(wc, 12)
     const wEMA26  = ema(wc, 26)
@@ -90,7 +91,7 @@ export async function fetchQuickSignal(ticker) {
 
     // Daily indicators
     const dRSI    = rsiLast(dc)
-    const dEMA5   = ema(dc, 5)[dn - 1]
+    const dEMA5   = ema(dc, FAST_EMA)[dn - 1]
     const dEMA15  = ema(dc, 15)[dn - 1]
     const dEMA12  = ema(dc, 12)
     const dEMA26  = ema(dc, 26)

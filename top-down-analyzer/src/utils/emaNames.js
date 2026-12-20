@@ -1,11 +1,22 @@
 import { useState, useEffect } from 'react'
+import { FAST_EMA } from './fastEma'
 
-export const EMA_DEFAULTS = { 5: 'Sister', 15: 'Dad', 30: 'Brothers', 65: 'Mom', 200: 'Grandma' }
+export const EMA_DEFAULTS = { [FAST_EMA]: 'Sister', 15: 'Dad', 30: 'Brothers', 65: 'Mom', 200: 'Grandma' }
 const LS_KEY = 'ema_custom_names'
+
+// The fast EMA was period 5 before it moved back to FAST_EMA. Carry a custom name saved
+// under the old key across, so the user's renamed "Sister" isn't lost.
+function migrateFastKey(stored) {
+  if (stored && stored['5'] != null && FAST_EMA !== 5) {
+    const { 5: oldFast, ...rest } = stored
+    return { [FAST_EMA]: oldFast, ...rest }
+  }
+  return stored
+}
 
 export function getEmaNames() {
   try {
-    const stored = JSON.parse(localStorage.getItem(LS_KEY) ?? '{}')
+    const stored = migrateFastKey(JSON.parse(localStorage.getItem(LS_KEY) ?? '{}'))
     return { ...EMA_DEFAULTS, ...stored }
   } catch { return { ...EMA_DEFAULTS } }
 }
