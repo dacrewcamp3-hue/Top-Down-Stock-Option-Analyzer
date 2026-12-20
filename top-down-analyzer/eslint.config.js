@@ -22,10 +22,17 @@ export default [
     },
     rules: {
       ...js.configs.recommended.rules,
-      ...reactHooks.configs.recommended.rules,
+      // The two classic hooks rules, pinned explicitly. eslint-plugin-react-hooks v7's
+      // `recommended` preset also enables the React Compiler rule set as errors; adopt those
+      // deliberately (they flag patterns the compiler can't optimize) rather than via a spread.
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
       // Loosened for an established codebase: surface problems as warnings, not hard errors.
       'no-unused-vars': ['warn', { varsIgnorePattern: '^[A-Z_]', argsIgnorePattern: '^_' }],
+      // New in ESLint 10's recommended set. Current hits are dead initializers (`let x = 0`
+      // overwritten on every path) — style, not bugs — so warn alongside no-unused-vars.
+      'no-useless-assignment': 'warn',
       // Empty catch blocks are intentional here — non-fatal fetches degrade gracefully.
       'no-empty': ['error', { allowEmptyCatch: true }],
     },

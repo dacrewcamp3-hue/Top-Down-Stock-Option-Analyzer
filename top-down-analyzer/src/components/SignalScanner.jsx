@@ -2,18 +2,16 @@ import { useState, useCallback, useEffect, useRef } from 'react'
 import { scanSignals } from '../utils/fetchQuickSignal'
 import { UNIVERSE } from '../utils/runScanner'
 import { playTone } from '../utils/audioAlerts'
+import { getMarketSession } from '../utils/marketHours'
 import './SignalScanner.css'
 
 const SIGNAL_CACHE_KEY = 'tdsa-signal-results'
 
 function getTradeWindow() {
-  const now = new Date()
-  const day = now.getDay()
-  if (day === 0 || day === 6) return null
-  const etStr = now.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false })
-  const [h, m] = etStr.split(':').map(Number)
-  const etMin  = h * 60 + m
-  if (etMin < 570 || etMin >= 960) return null
+  // Regular session only — holiday/early-close aware, evaluated in ET
+  const s = getMarketSession()
+  if (s.session !== 'open') return null
+  const etMin = s.minutes
   if (etMin < 630) return { label: 'PRIME',    color: '#10b981', bg: '#011209', desc: '9:30–10:30 · Best ORB & momentum entries' }
   if (etMin < 690) return { label: 'CAUTION',  color: '#f59e0b', bg: '#1a1000', desc: '10:30–11:30 · Reduce size, tighter stops' }
   if (etMin < 780) return { label: 'AVOID',    color: '#ef4444', bg: '#160202', desc: '11:30–1:00 · Lunch lull, wide spreads' }

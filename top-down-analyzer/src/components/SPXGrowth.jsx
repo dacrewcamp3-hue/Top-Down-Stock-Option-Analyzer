@@ -46,11 +46,11 @@ const SP500_ANNUAL = [
   { year: 2022, ret:-18.11 },
   { year: 2023, ret: 26.29 },
   { year: 2024, ret: 25.02 },
-  { year: 2025, ret: -1.50, est: true },
+  { year: 2025, ret: 17.88 },             // S&P DJI final (16.39% price + dividends)
   { year: 2026, ret:  6.00, est: true },
 ]
 
-// US CPI annual inflation rates, 1993–2026 (2025–2026 estimated)
+// US CPI-U annual-average inflation, 1993–2026 (2026 estimated)
 const CPI_ANNUAL = [
   { year: 1993, inf: 2.99 },
   { year: 1994, inf: 2.56 },
@@ -84,7 +84,7 @@ const CPI_ANNUAL = [
   { year: 2022, inf: 8.00 },
   { year: 2023, inf: 4.12 },
   { year: 2024, inf: 2.90 },
-  { year: 2025, inf: 2.50, est: true },
+  { year: 2025, inf: 2.63 },              // BLS CPI-U annual avg 321.943 vs 313.689
   { year: 2026, inf: 2.20, est: true },
 ]
 
@@ -98,7 +98,7 @@ const CRASH_NOTES = {
   2008: 'The Great Financial Crisis — housing bubble collapse, banks failed. S&P dropped ~57% peak to trough.',
   2018: 'Fed rate hike fears — market dropped ~20% in Q4 then fully recovered by April 2019.',
   2022: 'Post-COVID inflation spike — Fed raised rates aggressively. S&P dropped ~25%.',
-  2025: 'Tariff shock (Liberation Day) — S&P fell ~18% in weeks, recovered by summer 2025.',
+  2025: 'Tariff shock (Liberation Day) — S&P fell 18.9% (Feb 19 → Apr 8 close), set a new record by June 27, and finished the year +17.9%.',
 }
 
 const BEAR_MARKETS = [
@@ -111,7 +111,7 @@ const BEAR_MARKETS = [
   { name: 'Fed Hike Fear',     start: '2018-09', end: '2018-12', recovery: '2019-04', drop: -19.8, months: 3,  recovMonths: 4  },
   { name: 'COVID Crash',       start: '2020-02', end: '2020-03', recovery: '2020-08', drop: -33.9, months: 1,  recovMonths: 5  },
   { name: 'Rate Hike Cycle',   start: '2022-01', end: '2022-10', recovery: '2024-01', drop: -25.4, months: 9,  recovMonths: 15 },
-  { name: 'Tariff Shock',      start: '2025-02', end: '2025-04', recovery: '2025-07', drop: -18.2, months: 2,  recovMonths: 3  },
+  { name: 'Tariff Shock',      start: '2025-02', end: '2025-04', recovery: '2025-06', drop: -18.9, months: 2,  recovMonths: 2  },
 ]
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -519,7 +519,7 @@ export default function SPXGrowth({ ticker = null, dailyBars = null, spyDailyBar
             <div className="spx-header-text">
               <h2 className="spx-title">S&amp;P 500 Wealth Escalator</h2>
               <p className="spx-subtitle">
-                Drag both handles to set your window — any span from <strong>1993 to August 2026</strong>.
+                Drag both handles to set your window — any span from <strong>1993 to 2026</strong>.
                 See what a simple S&amp;P 500 index investment would have grown to over that period.
               </p>
             </div>
@@ -762,7 +762,7 @@ export default function SPXGrowth({ ticker = null, dailyBars = null, spyDailyBar
               </tbody>
             </table>
             <div className="spx-table-footer">
-              <Tip text="2025 return is a partial-year estimate — final figure pending confirmation. 2026 is in progress and will update as the year plays out." wide>
+              <Tip text="2026 is still in progress — its return and inflation are estimates until the year closes." wide>
                 <span className="spx-footnote-inline">* estimated years <span className="spx-tip-icon">?</span></span>
               </Tip>
               <span className="spx-footnote-inline">&middot;</span>

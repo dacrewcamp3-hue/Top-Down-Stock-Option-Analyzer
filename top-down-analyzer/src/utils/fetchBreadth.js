@@ -31,12 +31,14 @@ function ema(closes, period) {
   return s[s.length - 1] ?? null
 }
 
+// Yahoo no longer serves the NYSE internals ^NYAD, ^TRIN, ^NYHGH, ^NYLOW ("No data found,
+// symbol may be delisted" — verified 2026-12-20), so they're no longer requested. Their slots
+// resolve to null exactly as the failed fetches did; the verdict skips null inputs.
+const UNAVAILABLE = { status: 'fulfilled', value: null }
+
 export async function fetchBreadth() {
-  const [nyadR, trinR, nyhghR, nylowR, spyR, qqR, iwmR, vixR] = await Promise.allSettled([
-    fetchChart('^NYAD',  '1d', '3mo'),   // NYSE advance-decline cumulative
-    fetchChart('^TRIN',  '1d', '5d'),    // Arms index — <1 bullish, >1 bearish
-    fetchChart('^NYHGH', '1d', '1mo'),   // NYSE new 52-week highs
-    fetchChart('^NYLOW', '1d', '1mo'),   // NYSE new 52-week lows
+  const nyadR = UNAVAILABLE, trinR = UNAVAILABLE, nyhghR = UNAVAILABLE, nylowR = UNAVAILABLE
+  const [spyR, qqR, iwmR, vixR] = await Promise.allSettled([
     fetchChart('SPY',    '1d', '1y'),    // S&P 500 proxy for EMA analysis
     fetchChart('QQQ',    '1d', '1y'),    // Nasdaq proxy
     fetchChart('IWM',    '1d', '1y'),    // Small caps

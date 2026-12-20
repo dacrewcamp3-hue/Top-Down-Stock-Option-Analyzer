@@ -21,7 +21,7 @@ const HIST = [
   { year: 2022, vix: 28, ret: -18.1, note: 'Rate hike bear — sustained high VIX' },
   { year: 2023, vix: 17, ret: 26.3,  note: 'VIX collapsed — AI bull market began' },
   { year: 2024, vix: 16, ret: 25.0,  note: 'Continued AI bull, low VIX' },
-  { year: 2025, vix: 22, ret: -1.5,  note: 'Tariff shock — Liberation Day -18% drawdown, recovered by summer (partial-year est.)' },
+  { year: 2025, vix: 19, ret: 17.9,  note: 'Tariff shock — 18.9% drawdown into April, new highs by late June, AI-led rally into year-end' },
   { year: 2026, vix: 19, ret:  6.0,  note: 'Post-tariff recovery — AI growth resumes, VIX normalizing · ESTIMATED (year in progress)', est: true },
 ]
 

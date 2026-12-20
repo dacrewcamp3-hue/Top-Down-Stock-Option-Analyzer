@@ -3,6 +3,9 @@ import react from '@vitejs/plugin-react'
 // Yahoo crumb/session logic is shared with the prod serverless proxy (api/yf-proxy.js)
 // so the two can never drift apart. See api/_yfCrumb.js.
 import { refreshCrumb, ensureCrumb, getCookie, getCrumb, invalidateCrumb } from './api/_yfCrumb.js'
+// Same serverless handlers Vercel runs in production (see vercel.json rewrites).
+import aiAnalyst from './api/ai-analyst.js'
+import calendarProxy from './api/calendar-proxy.js'
 
 // SEC's fair-access policy wants a contact in the User-Agent. We read it from the
 // SEC_CONTACT env var (set in .env.local for dev, or the Vercel dashboard for prod)
@@ -39,12 +42,41 @@ function yfCrumbPlugin() {
   }
 }
 
+// Mounts the /ai-api and /calendar-api serverless functions in dev. Without this, those
+// routes fell through to Vite's SPA fallback (index.html), so AI Brief failed with a JSON
+// parse error and the Morning Briefing calendar silently showed nothing under `npm run dev`.
+function serverlessDevRoutes(env) {
+  const routes = { '/ai-api': aiAnalyst, '/calendar-api': calendarProxy }
+  return {
+    name: 'serverless-dev-routes',
+    configureServer(server) {
+      // Vercel injects env vars into process.env; mirror that from .env.local for dev.
+      if (env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_API_KEY) {
+        process.env.ANTHROPIC_API_KEY = env.ANTHROPIC_API_KEY
+      }
+      server.middlewares.use(async (req, res, next) => {
+        const handler = routes[req.url?.split('?')[0]]
+        if (!handler) return next()
+        try {
+          await handler(req, res)
+        } catch (e) {
+          if (!res.headersSent) {
+            res.statusCode = 500
+            res.setHeader('Content-Type', 'application/json')
+          }
+          res.end(JSON.stringify({ error: e.message }))
+        }
+      })
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const SEC_UA = secUserAgent(env.SEC_CONTACT)
 
   return {
-    plugins: [react(), yfCrumbPlugin()],
+    plugins: [react(), yfCrumbPlugin(), serverlessDevRoutes(env)],
     server: {
       proxy: {
         '/yf-api': {

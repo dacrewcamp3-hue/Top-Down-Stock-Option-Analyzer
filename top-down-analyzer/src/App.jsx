@@ -52,6 +52,7 @@ import LivePriceTicker from './components/LivePriceTicker'
 import { SkeletonCard } from './components/LoadingSkeleton'
 import { calcTradeScore } from './utils/calcTradeScore'
 import { analyzeCycle } from './utils/cycleAnalysis'
+import { getMarketSession } from './utils/marketHours'
 import { playTone, isSoundEnabled, setSoundEnabled } from './utils/audioAlerts'
 import { fireNotification, requestNotifPermission } from './utils/browserAlerts'
 import SignalHistory from './components/SignalHistory'
@@ -67,21 +68,9 @@ const InsightCenter = lazy(() => import('./components/InsightCenter'))
 import './App.css'
 
 // ── Market session detection ──────────────────────────────────────────────────
+// 'open' | 'pre' | 'after' | 'closed' — holiday- and early-close-aware (see utils/marketHours)
 function getMarketStatus() {
-  const fmt = new Intl.DateTimeFormat('en-US', {
-    weekday: 'long', hour: '2-digit', minute: '2-digit',
-    hour12: false, timeZone: 'America/New_York',
-  })
-  const parts = fmt.formatToParts(new Date())
-  const day = parts.find(p => p.type === 'weekday').value
-  const h   = parseInt(parts.find(p => p.type === 'hour').value, 10)
-  const m   = parseInt(parts.find(p => p.type === 'minute').value, 10)
-  const et  = (h === 24 ? 0 : h) * 60 + m
-  if (['Saturday', 'Sunday'].includes(day)) return 'closed'
-  if (et >= 570  && et < 960)  return 'open'   // 9:30 AM – 4:00 PM
-  if (et >= 240  && et < 570)  return 'pre'    // 4:00 AM – 9:30 AM
-  if (et >= 960  && et < 1200) return 'after'  // 4:00 PM – 8:00 PM
-  return 'closed'
+  return getMarketSession().session
 }
 
 const SMART_INTERVALS = { open: 10, pre: 30, after: 60, closed: 300 }
@@ -325,7 +314,8 @@ export default function App() {
   // Phase 1: OHLCV only → signal appears fast (usually < 1s)
   // Phase 2: IV, options chain, earnings → enriches cards while visible
   const handleFetch = useCallback(async (overrideTicker, { silent = false } = {}) => {
-    const sym = (overrideTicker ?? ticker).trim().toUpperCase()
+    // Only a string is a ticker override — the Fetch button passes its click event here.
+    const sym = (typeof overrideTicker === 'string' ? overrideTicker : ticker).trim().toUpperCase()
     if (!sym || fetchingRef.current) return
     fetchingRef.current = true
     // Silent refresh (auto-interval): skip all loading indicators and don't blank

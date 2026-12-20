@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import RiskPanel from './RiskPanel'
+import { isMarketOpen } from '../utils/marketHours'
 import './SwingResult.css'
 
 // ── Timing Verdict — forming-bar-aware 4H entry read (Timing tab, local) ──────
@@ -17,13 +18,7 @@ function tvEma5(closes) {
   return out
 }
 function tvIsRTH() {
-  const now = new Date()
-  const d = now.getDay()
-  if (d === 0 || d === 6) return false
-  const et = now.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour12: false, hour: '2-digit', minute: '2-digit' })
-  const [h, m] = et.split(':').map(Number)
-  const mins = h * 60 + m
-  return mins >= 570 && mins < 960   // 9:30–16:00 ET
+  return isMarketOpen()   // 9:30–16:00 ET (13:00 on early closes), false on holidays
 }
 function tvNextClose() {
   const now = new Date()

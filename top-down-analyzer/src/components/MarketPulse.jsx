@@ -1,17 +1,14 @@
 import { useState, useEffect } from 'react'
+import { getMarketSession } from '../utils/marketHours'
 import './MarketPulse.css'
 
-// Always compare against Eastern Time — US market hours are ET regardless of where the user is.
-// toLocaleString with timeZone rewrites the date values so getHours/getMinutes return ET.
+// Session is evaluated in Eastern Time and is NYSE holiday / early-close aware.
 function getMarketStatus() {
-  const et  = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }))
-  const day = et.getDay()
-  const min = et.getHours() * 60 + et.getMinutes()
-  if (day === 0 || day === 6) return { label: 'CLOSED',    color: '#4a6888' }
-  if (min < 4 * 60)           return { label: 'CLOSED',    color: '#4a6888' }
-  if (min < 9 * 60 + 30)     return { label: 'PRE-MKT',   color: '#f59e0b' }
-  if (min < 16 * 60)          return { label: 'OPEN',      color: '#10b981' }
-  if (min < 20 * 60)          return { label: 'AFTER-HRS', color: '#f59e0b' }
+  const s = getMarketSession()
+  if (s.reason === 'holiday')  return { label: 'HOLIDAY',   color: '#4a6888' }
+  if (s.session === 'pre')     return { label: 'PRE-MKT',   color: '#f59e0b' }
+  if (s.session === 'open')    return { label: 'OPEN',      color: '#10b981' }
+  if (s.session === 'after')   return { label: 'AFTER-HRS', color: '#f59e0b' }
   return                              { label: 'CLOSED',    color: '#4a6888' }
 }
 

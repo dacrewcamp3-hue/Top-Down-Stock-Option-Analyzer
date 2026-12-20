@@ -270,7 +270,9 @@ export async function fetchAllTimeframes(ticker: string): Promise<AllTimeframes>
 
   let vix = null
   try {
-    const vixRaw = await fetchYFChart('%5EVIX', '1d', '6mo')
+    // Raw symbol — fetchYFChart URL-encodes it. Passing '%5EVIX' double-encoded to '%255EVIX',
+    // which Yahoo 404s, so VIX was always null here and every VIX gate in masterSignal was inert.
+    const vixRaw = await fetchYFChart('^VIX', '1d', '6mo')
     const n   = vixRaw.closes.length
     const cur = vixRaw.closes[n - 1]
     const ago = vixRaw.closes[Math.max(0, n - 6)]
