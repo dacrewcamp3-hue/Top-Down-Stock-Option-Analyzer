@@ -10,7 +10,7 @@ import { fetchShortInterest } from './utils/fetchShortInterest'
 import { fetchBreadth } from './utils/fetchBreadth'
 import { calcHistoricalVol, bsPrice } from './utils/fetchOptions'
 import { deriveConfluenceSignals, derive4HSwingSignals, derive4HSwingTrendSignals, deriveMarketAndRisk } from './utils/autoSignals'
-import { calcFibonacci, calcSwingRSI, calcADX, calcMAStack, calcVWAP, detectDoublePatterns, calcRelativeStrength, calcVolumeSpike, calcORBreakRetest, calcWeeklyAlignment, detectHAndS, detectContinuationPatterns, calcVolumeProfile, calc15MSwingTargets, calcTimeframeTargets, calcDayType } from './utils/indicators'
+import { calcFibonacci, calcSwingRSI, calcADX, calcMAStack, calcVWAP, detectDoublePatterns, calcRelativeStrength, calcVolumeSpike, calcORBreakRetest, calcWeeklyAlignment, detectHAndS, detectContinuationPatterns, calcVolumeProfile, VP_LOOKBACK, calc15MSwingTargets, calcTimeframeTargets, calcDayType } from './utils/indicators'
 import TimeframePanel from './components/TimeframePanel'
 import EntryRecommendation from './components/EntryRecommendation'
 import SwingCategoryPanel from './components/SwingCategoryPanel'
@@ -53,6 +53,8 @@ import { SkeletonCard } from './components/LoadingSkeleton'
 import { calcTradeScore } from './utils/calcTradeScore'
 import { analyzeCycle } from './utils/cycleAnalysis'
 import { getMarketSession } from './utils/marketHours'
+import { FAST_EMA } from './utils/fastEma'
+import { getEmaWarmup } from './utils/emaWarmup'
 import { playTone, isSoundEnabled, setSoundEnabled } from './utils/audioAlerts'
 import { fireNotification, requestNotifPermission } from './utils/browserAlerts'
 import SignalHistory from './components/SignalHistory'
@@ -972,8 +974,7 @@ export default function App() {
   // Lookback scales so intraday profiles still span multiple sessions.
   const volumeProfile = useMemo(() => {
     if (!chartBars?.highs?.length) return null
-    const lbMap = { W: 52, D: 60, '4H': 60, '1H': 120, '15M': 150, '5M': 150 }
-    const lookback = lbMap[chartTf] ?? 60
+    const lookback = VP_LOOKBACK[chartTf] ?? 60
     return calcVolumeProfile(chartBars.highs, chartBars.lows, chartBars.closes, chartBars.volumes, { lookback })
   }, [chartBars, chartTf])
 
@@ -1067,7 +1068,8 @@ export default function App() {
   const tfAlignment = useMemo(() => {
     const computeAlign = (bars) => {
       if (!bars?.closes?.length || bars.closes.length < 10) return null
-      const c = bars.closes
+      const w = getEmaWarmup(bars.closes)               // full-history EMA accuracy
+      const c = w.length ? w.concat(bars.closes) : bars.closes
       const emaLast = (n) => {
         if (c.length < n) return null
         const k = 2 / (n + 1)
@@ -1075,7 +1077,7 @@ export default function App() {
         for (let i = n; i < c.length; i++) e = c[i] * k + e * (1 - k)
         return e
       }
-      const e5 = emaLast(5), e15 = emaLast(15), e30 = emaLast(30)
+      const e5 = emaLast(FAST_EMA), e15 = emaLast(15), e30 = emaLast(30)
       const e65 = emaLast(65), e200 = emaLast(200)
       let score = 0
       if (e5  != null && e15  != null && e5  > e15)  score++
@@ -1840,6 +1842,7 @@ export default function App() {
                   flowSentiment={flowSentiment[ticker] ?? null}
                   gapClass={tickerGapClass}
                   tfAlignment={tfAlignment}
+                  volumeProfile={volumeProfile}
                   spyCloses={(() => {
                     if (!spyDailyBars?.timestamps?.length || !dailyBars?.timestamps?.length) return null
                     const spyMap = {}

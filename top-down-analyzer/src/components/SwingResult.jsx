@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import RiskPanel from './RiskPanel'
 import { isMarketOpen } from '../utils/marketHours'
 import { FAST_EMA } from '../utils/fastEma'
+import { withEmaWarmup } from '../utils/emaWarmup'
 import './SwingResult.css'
 
 // ── Timing Verdict — forming-bar-aware 4H entry read (Timing tab, local) ──────
@@ -9,14 +10,11 @@ import './SwingResult.css'
 // aggregator's last daily chunk is the in-progress bucket), so the locked 2-bar
 // read uses only CLOSED bars and can't flip on an intrabar wick. Computes
 // locally from fourHBars — the shared signal pipeline (gates/Brief) is untouched.
-function tvEma5(closes) {
-  const k = 2 / 6, out = []
-  let prev
-  for (let i = 0; i < closes.length; i++) {
-    prev = i === 0 ? closes[i] : closes[i] * k + prev * (1 - k)
-    out.push(prev)
-  }
-  return out
+// Fast EMA (FAST_EMA = 8) — same SMA-seeded math as the chart line, so the trigger
+// level here equals the pink EMA 8 line on the 4H chart.
+// (Was hard-wired to a 5-period EMA, k = 2/6, until 2026-12-20.)
+function tvFastEma(closes) {
+  return fhEmaSeries(closes, FAST_EMA)
 }
 function tvIsRTH() {
   return isMarketOpen()   // 9:30–16:00 ET (13:00 on early closes), false on holidays
@@ -42,12 +40,12 @@ export function TimingVerdict({ fourHBars, orbRetest, vwapSignal, lastUpdated })
 
   const closes = fourHBars?.closes
   if (!closes || closes.length < 4) return null
-  const ema = tvEma5(closes)
+  const ema = tvFastEma(closes)
   const n = closes.length
   const forming = tvIsRTH()
   const li = forming ? n - 2 : n - 1   // last CLOSED bar index
   const pi = li - 1                     // prior closed bar
-  if (pi < 0) return null
+  if (pi < 0 || ema[pi] == null || ema[n - 1] == null) return null   // not enough bars for EMA 8
 
   const lockLastAbove = closes[li] > ema[li]
   const lockPrevAbove = closes[pi] > ema[pi]
@@ -112,6 +110,8 @@ function fmt(price) {
 
 // ── Timing Intelligence helpers ───────────────────────────────────────────────
 function fhEmaSeries(arr, period) {
+  const warmed = arr ? withEmaWarmup(arr, period, fhEmaSeries) : null   // full-history accuracy
+  if (warmed) return warmed
   if (!arr || arr.length < period) return []
   const k = 2 / (period + 1)
   const out = Array(period - 1).fill(null)

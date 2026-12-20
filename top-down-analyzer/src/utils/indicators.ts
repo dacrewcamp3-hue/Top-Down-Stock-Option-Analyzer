@@ -3,6 +3,7 @@
 
 import type { ADXResult, MACDResult, VWAPResult, VolumeSpike, BarData } from '../types'
 import { FAST_EMA } from './fastEma'
+import { withEmaWarmup } from './emaWarmup'
 
 // ADX (14) with +DI and -DI — "21 Savage" rule: ADX≥21 and +DI≥21 = bull, -DI≥21 = bear
 export function calcADX(highs: number[], lows: number[], closes: number[], period = 14): ADXResult | null {
@@ -65,6 +66,9 @@ export function calcADX(highs: number[], lows: number[], closes: number[], perio
 }
 
 export function calcEMASeries(closes: number[], period: number): (number | null)[] {
+  // Full-history accuracy: run through attached warm-up closes first (see emaWarmup.js)
+  const warmed = withEmaWarmup(closes, period, calcEMASeries)
+  if (warmed) return warmed
   if (closes.length < period) return new Array(closes.length).fill(null)
   const k = 2 / (period + 1)
   const result = new Array(period - 1).fill(null)
@@ -78,12 +82,12 @@ export function calcEMASeries(closes: number[], period: number): (number | null)
 }
 
 export function calcEMA(closes: number[], period: number): number | null {
-  if (closes.length < period) return null
+  if (!closes?.length) return null
   const series = calcEMASeries(closes, period)
-  return series[series.length - 1]
+  return series[series.length - 1] ?? null
 }
 
-// MA Stack: 5, 15, 30, 65, 200 EMAs — 200 = outer ring, 30 = midfield (final decision), 5 = entry/exit
+// MA Stack: 8, 15, 30, 65, 200 EMAs — 200 = outer ring, 30 = midfield (final decision), 8 = entry/exit
 export function calcMAStack(closes) {
   if (!closes || closes.length < 5) return null
   const price = closes[closes.length - 1]
@@ -1325,6 +1329,15 @@ export function calcRelativeStrength(tickerCloses, benchCloses, shortPeriod = 10
 //
 // numBuckets: price resolution — more buckets = finer granularity
 // lookback:   how many bars to include (most-recent N bars)
+//
+// Weighting: each bar's volume is split across price rows in proportion to how much
+// of each row the bar's high–low range actually covers (a bar that only clips the
+// edge of a row adds only that sliver's share), so thin edges don't inflate the POC.
+
+// Profile window per chart timeframe — one source for the chart, card, Brief and Exit Plan.
+// W = 26 weeks (6-Month Weekly), D = 63 sessions (3-Month Daily), intraday spans recent sessions.
+export const VP_LOOKBACK = { W: 26, D: 63, '4H': 60, '1H': 120, '15M': 150, '5M': 150 }
+
 export function calcVolumeProfile(highs, lows, closes, volumes, { numBuckets = 50, lookback = 60 } = {}) {
   if (!highs?.length || highs.length < 5) return null
 
@@ -1340,16 +1353,22 @@ export function calcVolumeProfile(highs, lows, closes, volumes, { numBuckets = 5
   const priceRange = priceMax - priceMin
   if (priceRange <= 0) return null
 
-  // Distribute each bar's volume uniformly across its price range buckets
+  // Distribute each bar's volume across the rows it covers, weighted by overlap
   const bins = new Float64Array(numBuckets)
+  const step = priceRange / numBuckets
   for (let i = 0; i < h.length; i++) {
     const vol = v[i] || 0
     if (vol === 0) continue
-    const loIdx = Math.max(0, Math.min(numBuckets - 1, Math.floor((l[i] - priceMin) / priceRange * numBuckets)))
-    const hiIdx = Math.max(0, Math.min(numBuckets - 1, Math.floor((h[i] - priceMin) / priceRange * numBuckets)))
-    const spread    = Math.max(1, hiIdx - loIdx + 1)
-    const volPerBin = vol / spread
-    for (let b = loIdx; b <= hiIdx; b++) bins[b] += volPerBin
+    const lo = l[i], hi = h[i]
+    const loIdx = Math.max(0, Math.min(numBuckets - 1, Math.floor((lo - priceMin) / step)))
+    const hiIdx = Math.max(0, Math.min(numBuckets - 1, Math.floor((hi - priceMin) / step)))
+    const barRange = hi - lo
+    if (barRange <= 0 || loIdx === hiIdx) { bins[loIdx] += vol; continue }   // whole bar inside one row
+    for (let b = loIdx; b <= hiIdx; b++) {
+      const rowLo = priceMin + b * step, rowHi = rowLo + step
+      const overlap = Math.min(hi, rowHi) - Math.max(lo, rowLo)
+      if (overlap > 0) bins[b] += vol * (overlap / barRange)
+    }
   }
 
   const totalVol = bins.reduce((a, b) => a + b, 0)

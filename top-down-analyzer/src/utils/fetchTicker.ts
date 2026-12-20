@@ -3,6 +3,7 @@
 // https://query1.finance.yahoo.com to avoid CORS.
 
 import type { BarData, AllTimeframes, VixData } from '../types'
+import { attachEmaWarmup } from './emaWarmup'
 
 const CHART_BASE    = '/yf-api/v8/finance/chart'
 const OPTIONS_BASE  = '/yf-api/v7/finance/options'
@@ -191,6 +192,26 @@ async function tryFetchYFChart(ticker, interval, range, prePost = false) {
   try { return await fetchYFChart(ticker, interval, range, prePost) } catch { return null }
 }
 
+// ── Long history for EMA warm-up (see emaWarmup.js) ──────────────────────────
+// Downloaded once per ticker and kept in memory, so the 10-second auto-refresh still
+// fetches only the short recent ranges. Ranges give each slow EMA enough bars to settle:
+// weekly 20y, daily 5y, 60m 730d (Yahoo max; feeds 1H and 4H), 15m / 5m 60d (Yahoo max).
+const WARMUP_TTL_MS = 6 * 60 * 60 * 1000
+const WARMUP_MAX_ENTRIES = 60
+const warmupCache = new Map<string, { bars: BarData | null, at: number }>()
+async function fetchWarmup(ticker: string, interval: string, range: string): Promise<BarData | null> {
+  const key = `${ticker.toUpperCase()}|${interval}|${range}`
+  const hit = warmupCache.get(key)
+  if (hit && Date.now() - hit.at < WARMUP_TTL_MS) return hit.bars
+  const bars = await tryFetchYFChart(ticker, interval, range)
+  if (bars) {
+    warmupCache.delete(key)
+    warmupCache.set(key, { bars, at: Date.now() })
+    while (warmupCache.size > WARMUP_MAX_ENTRIES) warmupCache.delete(warmupCache.keys().next().value)
+  }
+  return bars ?? hit?.bars ?? null
+}
+
 // Yahoo Finance multi-day ranges (5d, 60d, 1y, etc.) silently omit the current in-progress
 // trading session. range=1d always returns today's session bars. This function merges those
 // into the historical dataset so all charts show today's price action.
@@ -233,6 +254,14 @@ export async function fetchAllTimeframes(ticker: string): Promise<AllTimeframes>
   // still loads. Yahoo Finance sometimes 401s or rate-limits intraday endpoints independently.
   // The *Today fetches use range=1d to capture the current in-progress session that multi-day
   // ranges exclude; they run in parallel so there is no added latency.
+  // EMA warm-up history — started first so it downloads in parallel (cached after first load)
+  const warmupPromise = Promise.all([
+    fetchWarmup(ticker, '1wk', '20y'),
+    fetchWarmup(ticker, '1d',  '5y'),
+    fetchWarmup(ticker, '60m', '730d'),
+    fetchWarmup(ticker, '15m', '60d'),
+    fetchWarmup(ticker, '5m',  '60d'),
+  ])
   const [weekly, daily, dailyToday, h1_60d, h1_5d, m15raw, m5raw, h60Today, m15Today, m5Today] = await Promise.all([
     fetchYFChart(ticker, '1wk', '2y'),
     fetchYFChart(ticker, '1d',  '1y'),
@@ -287,12 +316,25 @@ export async function fetchAllTimeframes(ticker: string): Promise<AllTimeframes>
     vix = { current: +cur.toFixed(2), rising: cur > ago, level, pct52, low52: +low52.toFixed(2), high52: +high52.toFixed(2) } satisfies VixData
   } catch (_) { /* non-fatal */ }
 
+  const fourH = h60m_60d ? aggregate4H(h60m_60d) : null
+  // Prefer 60-day 60m data for 1H so users can scroll back further; fall back to 5-day
+  const oneH  = h60m_60d ?? h60m_5d ?? null
+
+  // Attach older closes as EMA warm-up. Array lengths are unchanged — only EMAs use it.
+  const [wkLong, dLong, h60Long, m15Long, m5Long] = await warmupPromise
+  const h60LongRth = h60Long ? filterRegularHours(h60Long) : null
+  attachEmaWarmup(weekly,    wkLong)
+  attachEmaWarmup(dailyFull, dLong)
+  attachEmaWarmup(fourH,     h60LongRth ? aggregate4H(h60LongRth) : null)
+  attachEmaWarmup(oneH,      h60LongRth)
+  attachEmaWarmup(m15,       m15Long ? filterRegularHours(m15Long) : null)
+  attachEmaWarmup(m5,        m5Long  ? filterRegularHours(m5Long)  : null)
+
   return {
     weekly,
     daily: dailyFull,
-    '4h': h60m_60d ? aggregate4H(h60m_60d) : null,
-    // Prefer 60-day 60m data for 1H so users can scroll back further; fall back to 5-day
-    '1h': h60m_60d ?? h60m_5d ?? null,
+    '4h': fourH,
+    '1h': oneH,
     '15m': m15 ?? null,
     '5m':  m5  ?? null,
     spy,

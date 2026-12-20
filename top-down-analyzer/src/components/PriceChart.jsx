@@ -2,6 +2,7 @@ import { useMemo, useState, useRef, useEffect } from 'react'
 import { calcSMC } from '../utils/indicators'
 import { useEmaNames } from '../utils/emaNames'
 import { FAST_EMA } from '../utils/fastEma'
+import { withEmaWarmup } from '../utils/emaWarmup'
 import './PriceChart.css'
 
 // SVG layout constants
@@ -21,9 +22,10 @@ const PROF_W = 70             // profile bar width
 
 // Empty bar slots on the right so the last candle never looks "cut off"
 const FUTURE_BARS  = 6
-const PROFILE_BINS = 30
 
 function calcEMA(prices, period) {
+  const warmed = withEmaWarmup(prices, period, calcEMA)   // full-history accuracy
+  if (warmed) return warmed
   if (prices.length < period) return prices.map(() => null)
   const k = 2 / (period + 1)
   const result = new Array(period - 1).fill(null)
@@ -284,6 +286,7 @@ export default function PriceChart({
   closes, highs, lows, opens, volumes, timestamps,
   orbHigh, orbLow, fibLevels, title, timeframe = 'D',
   showPreMarket = false,
+  volumeProfile = null,   // shared profile (same as Volume Profile card / Brief / Exit Plan)
   prevDayClose = null,
   swingTargets = [],
   gammaFlip = null,
@@ -1080,36 +1083,8 @@ export default function PriceChart({
       srZones.splice(6)
     }
 
-    // ── Volume profile (price-at-volume histogram) ───────────────────────────
-    // Distribute each bar's volume across its full high-low range
-    const priceRange = priceMax - priceMin
-    const profBins = new Array(PROFILE_BINS).fill(0)
-    for (let i = 0; i < nb; i++) {
-      const vol = v[i] || 0
-      if (!vol || priceRange <= 0) continue
-      const loIdx = Math.max(0, Math.min(PROFILE_BINS - 1, Math.floor((l[i] - priceMin) / priceRange * PROFILE_BINS)))
-      const hiIdx = Math.max(0, Math.min(PROFILE_BINS - 1, Math.floor((h[i] - priceMin) / priceRange * PROFILE_BINS)))
-      const spread = Math.max(1, hiIdx - loIdx + 1)
-      const volPerBin = vol / spread
-      for (let b = loIdx; b <= hiIdx; b++) profBins[b] += volPerBin
-    }
-    const profMax = Math.max(...profBins, 1)
-    const profAvg = profBins.reduce((a, b) => a + b, 0) / PROFILE_BINS
-    const pocIdx  = profBins.indexOf(Math.max(...profBins))
-    // Value Area (70% of volume)
-    let vaLo = pocIdx, vaHi = pocIdx
-    let vaVol = profBins[pocIdx]
-    const profTotal = profBins.reduce((a, b) => a + b, 0)
-    const va70 = profTotal * 0.70
-    while (vaVol < va70 && (vaLo > 0 || vaHi < PROFILE_BINS - 1)) {
-      const addLo = vaLo > 0               ? profBins[vaLo - 1] : 0
-      const addHi = vaHi < PROFILE_BINS - 1 ? profBins[vaHi + 1] : 0
-      if (addHi >= addLo) { vaHi++; vaVol += profBins[vaHi] }
-      else                { vaLo--; vaVol += profBins[vaLo] }
-    }
-    const vahPrice = priceMin + (vaHi + 1) * priceRange / PROFILE_BINS
-    const valPrice = priceMin + vaLo * priceRange / PROFILE_BINS
-    const lvnThresh = profAvg * 0.25
+    // Volume profile: drawn from the shared `volumeProfile` prop (calcVolumeProfile), not
+    // computed here, so the chart's POC/VAH/VAL match the card, Brief and Exit Plan exactly.
 
     // ── RSI 14 (seeded from full history so values are stable regardless of zoom) ────
     const rsiArr = calcRSI(closes).slice(s, endIdx)
@@ -1357,10 +1332,9 @@ export default function PriceChart({
     return { c, h, l, o, candleC, candleH, candleL, candleO, v, ts, nb, s, e5, e15, e30, e65, e200, vwapArr, vwapSegments,
       priceMin, priceMax, volMax, pw, ph, xOf, yOf, bw, toPoints, toSegments,
       yTicks, xLabels, weekSeps, reversals, gapBands, smcData, isToday, totalSlots,
-      profBins, profMax, pocIdx, priceRange, volAvgPoints, ema5Crosses,
+      volAvgPoints, ema5Crosses,
       volSpikes, prevDayH, prevDayL, vwapCrosses,
       goldDeathCrosses, trendState,
-      vahPrice, valPrice, vaLo, vaHi, lvnThresh, profAvg,
       preMarketSet, sessionOpens, rsiArr, srZones, atr14, pmHigh, pmLow,
       orderBlocks, rsiDivs, rsLinePoints, confluenceZones, anchoredVwapLines,
       compareSegments, compareDir }
@@ -1557,7 +1531,7 @@ export default function PriceChart({
 
   const { h, l, v, ts, nb, e5, e15, e30, e65, e200, vwapArr, vwapSegments,
     xOf, yOf, bw, toPoints, toSegments, yTicks, xLabels, weekSeps, reversals, gapBands, smcData, isToday,
-    profBins, profMax, pocIdx, priceRange, volAvgPoints, ema5Crosses,
+    volAvgPoints, ema5Crosses,
     volSpikes, prevDayH, prevDayL, vwapCrosses,
     goldDeathCrosses, trendState,
     preMarketSet, sessionOpens, rsiArr, srZones, atr14, pmHigh, pmLow,
@@ -1890,6 +1864,32 @@ export default function PriceChart({
             <button className="pc-zbtn pc-zbtn-reset" onClick={zoomReset} title="Reset to default view">⟳</button>
           </div>
         </div>
+      </div>
+
+      {/* ── EMA legend — which line is which (colours match the chart lines) ── */}
+      <div style={{
+        display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12,
+        padding: '3px 12px', borderBottom: '1px solid #0e1e30',
+        fontFamily: 'monospace', fontSize: 10,
+      }}>
+        {[
+          { p: FAST_EMA, arr: e5,   col: '#f472b6', on: showEntryEmas, role: 'entry / exit trigger' },
+          { p: 15,       arr: e15,  col: '#84cc16', on: showEntryEmas, role: 'momentum · trend slope' },
+          { p: 30,       arr: e30,  col: '#06b6d4', on: showEntryEmas, role: 'midfield · final decision' },
+          { p: 65,       arr: e65,  col: '#a855f7', on: showTrendEmas, role: 'trend strength' },
+          { p: 200,      arr: e200, col: '#eab308', on: showTrendEmas, role: 'outer ring' },
+        ].map(({ p, arr, col, on, role }) => {
+          const val = arr?.[nb - 1]
+          return (
+            <span key={p} title={`EMA ${p} — ${role}${on ? '' : ' (hidden — turn on in ⚙)'}`}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, opacity: on ? 1 : 0.35 }}>
+              <span style={{ width: 12, height: 2, background: col, borderRadius: 1 }} />
+              <span style={{ color: col, fontWeight: 800 }}>EMA {p}</span>
+              {emaNames?.[p] && <span style={{ color: '#4a6888' }}>{emaNames[p]}</span>}
+              <span style={{ color: '#8ab0cc' }}>{val != null && isFinite(val) ? '$' + fmtPx(val) : '—'}</span>
+            </span>
+          )
+        })}
       </div>
 
       {/* ── Insight banner — surfaces key signals automatically ── */}
@@ -2629,54 +2629,50 @@ export default function PriceChart({
           textAnchor="middle" fontSize="6" fill="#1e3050" fontWeight="700" letterSpacing="0.5">
           VOL PROFILE
         </text>
-        {profBins.map((vol, binIdx) => {
-          const { vahPrice: vah, valPrice: val, pocIdx: poc, lvnThresh, profAvg } = d
-          const isPoc  = binIdx === poc
-          const inVA   = binIdx >= d.vaLo && binIdx <= d.vaHi
-          const isLVN  = vol < lvnThresh
-          const isHVN  = vol >= profAvg * 1.6
-          const barW   = (vol / profMax) * PROF_W
-          const binH   = (PH - PT) / PROFILE_BINS
-          const binY   = PH - (binIdx + 1) * binH
-          const fill   = isPoc ? '#facc15' : isHVN ? '#0e7490' : isLVN ? '#1a0808' : inVA ? '#1e4060' : '#0e2030'
-          const op     = isPoc ? 1.00 : isHVN ? 0.85 : isLVN ? 0.55 : inVA ? 0.70 : 0.50
+        {(() => {
+          // Shared profile rows → chart Y. Rows outside the visible price range are clipped.
+          const vp = volumeProfile
+          if (!vp?.profile?.length) return null
+          const maxVol = Math.max(...vp.profile.map(p => p.vol), 1)
+          const clipY = y => Math.max(PT, Math.min(PH, y))
+          const rows = vp.profile.map((p, i) => {
+            const yTop = clipY(yOf(p.priceHi)), yBot = clipY(yOf(p.priceLo))
+            return { ...p, i, yTop, h: yBot - yTop }
+          }).filter(r => r.h > 0)
           return (
-            <rect key={`vp-${binIdx}`}
-              x={PROF_X} y={binY + 0.3}
-              width={Math.max(isLVN ? 1 : 0, barW)}
-              height={Math.max(0.5, binH - 0.6)}
-              fill={fill} opacity={op}
-            />
+            <g>
+              {/* Profile bars (right column) */}
+              {rows.map(r => {
+                const fill = r.isPOC ? '#facc15' : r.isHVN ? '#0e7490' : r.isLVN ? '#1a0808' : r.inVA ? '#1e4060' : '#0e2030'
+                const op   = r.isPOC ? 1.00 : r.isHVN ? 0.85 : r.isLVN ? 0.55 : r.inVA ? 0.70 : 0.50
+                return (
+                  <rect key={`vp-${r.i}`}
+                    x={PROF_X} y={r.yTop + 0.3}
+                    width={Math.max(r.isLVN ? 1 : 0, (r.vol / maxVol) * PROF_W)}
+                    height={Math.max(0.5, r.h - 0.6)}
+                    fill={fill} opacity={op} />
+                )
+              })}
+              {/* LVN desert bands across main chart — faint red shading */}
+              {rows.filter(r => r.isLVN).map(r => (
+                <rect key={`lvn-${r.i}`} pointerEvents="none"
+                  x={PL} y={r.yTop} width={PROF_X - PL} height={Math.max(0.5, r.h)}
+                  fill="#300808" opacity="0.12" />
+              ))}
+            </g>
           )
-        })}
-
-        {/* LVN desert bands across main chart — faint red shading */}
-        {profBins.map((vol, binIdx) => {
-          if (vol >= d.lvnThresh) return null
-          const binH  = (PH - PT) / PROFILE_BINS
-          const binY  = PH - (binIdx + 1) * binH
-          return (
-            <rect key={`lvn-${binIdx}`} pointerEvents="none"
-              x={PL} y={binY} width={PROF_X - PL} height={Math.max(0.5, binH)}
-              fill="#300808" opacity="0.12" />
-          )
-        })}
+        })()}
 
         {/* HVN "NEXT WALL" — nearest high-volume node above current price */}
         {(() => {
-          if (!profBins?.length || !d.profAvg) return null
-          const hvnThresh = d.profAvg * 1.6
+          if (!volumeProfile?.profile?.length) return null
           const curPx = closes[closes.length - 1] ?? 0
           const refPx = orbHigh != null ? Math.max(orbHigh, curPx) : curPx
           if (refPx <= 0) return null
-          // Find lowest HVN bin strictly above our reference price
-          let wallPrice = null
-          for (let i = 0; i < profBins.length; i++) {
-            if (profBins[i] < hvnThresh) continue
-            const binMid = d.priceMin + (i + 0.5) * priceRange / PROFILE_BINS
-            if (binMid > refPx) { wallPrice = binMid; break }
-          }
-          if (wallPrice == null) return null
+          // Lowest HVN row strictly above our reference price
+          const wall = volumeProfile.profile.find(p => p.isHVN && p.price > refPx)
+          if (!wall) return null
+          const wallPrice = wall.price
           const wallY = yOf(wallPrice)
           if (wallY < PT + 2 || wallY > PH - 2) return null
           return (
@@ -2692,48 +2688,26 @@ export default function PriceChart({
           )
         })()}
 
-        {/* VAH line */}
-        {(() => {
-          const vahY = yOf(d.vahPrice)
-          if (vahY < PT + 2 || vahY > PH - 2) return null
+        {/* VAH / VAL / POC lines — same values as the Volume Profile card */}
+        {[
+          { key: 'vah', price: volumeProfile?.vah, col: '#10b981', label: 'VAH', dash: '3,4', w: 1.1, fs: 6,   dy: -1.5 },
+          { key: 'val', price: volumeProfile?.val, col: '#ef4444', label: 'VAL', dash: '3,4', w: 1.1, fs: 6,   dy: -1.5 },
+          { key: 'poc', price: volumeProfile?.poc, col: '#facc15', label: 'POC', dash: '2,5', w: 1.2, fs: 6.5, dy: -2 },
+        ].map(ln => {
+          if (ln.price == null || !isFinite(ln.price)) return null
+          const y = yOf(ln.price)
+          if (y < PT + 2 || y > PH - 2) return null
           return (
-            <g pointerEvents="none">
-              <line x1={PL} y1={vahY} x2={PROF_X + PROF_W} y2={vahY}
-                stroke="#10b981" strokeWidth="1.1" strokeDasharray="3,4" opacity="0.85" />
-              <text x={PROF_X + 2} y={vahY - 1.5}
-                fontSize="6" fill="#10b981" fontWeight="800" opacity="1.0">VAH</text>
+            <g key={ln.key} pointerEvents="none">
+              <line x1={PL} y1={y} x2={PROF_X + PROF_W} y2={y}
+                stroke={ln.col} strokeWidth={ln.w} strokeDasharray={ln.dash} opacity="0.88" />
+              <text x={PROF_X + 2} y={y + ln.dy}
+                fontSize={ln.fs} fill={ln.col} fontWeight="900">
+                <title>{`${ln.label} $${fmtPx(ln.price)}`}</title>{ln.label}
+              </text>
             </g>
           )
-        })()}
-
-        {/* VAL line */}
-        {(() => {
-          const valY = yOf(d.valPrice)
-          if (valY < PT + 2 || valY > PH - 2) return null
-          return (
-            <g pointerEvents="none">
-              <line x1={PL} y1={valY} x2={PROF_X + PROF_W} y2={valY}
-                stroke="#ef4444" strokeWidth="1.1" strokeDasharray="3,4" opacity="0.85" />
-              <text x={PROF_X + 2} y={valY - 1.5}
-                fontSize="6" fill="#ef4444" fontWeight="800" opacity="1.0">VAL</text>
-            </g>
-          )
-        })()}
-
-        {/* Point of Control line extending across the chart */}
-        {(() => {
-          const pocPrice = d.priceMin + (pocIdx + 0.5) * priceRange / PROFILE_BINS
-          const pocY = yOf(pocPrice)
-          if (pocY < PT + 2 || pocY > PH - 2) return null
-          return (
-            <g pointerEvents="none">
-              <line x1={PL} y1={pocY} x2={PROF_X + PROF_W} y2={pocY}
-                stroke="#facc15" strokeWidth="1.2" strokeDasharray="2,5" opacity="0.90" />
-              <text x={PROF_X + 2} y={pocY - 2}
-                fontSize="6.5" fill="#facc15" fontWeight="900" opacity="1.0">POC</text>
-            </g>
-          )
-        })()}
+        })}
 
         {/* ── Live price line at last close ── */}
         {lastCloseY > PT && lastCloseY < PH && (

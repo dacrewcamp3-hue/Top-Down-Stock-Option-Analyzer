@@ -108,8 +108,8 @@ export function detectWyckoff(highs, lows, closes, volumes) {
   }
   const buyingPressure = totalVol > 0 ? buyVol / totalVol : 0.5
 
-  // ── 3. Trend Context (50-EMA slope on daily closes) ───────────────────────
-  const EMA_PERIOD = 50
+  // ── 3. Trend Context (65-EMA "Mom" slope on daily closes) ─────────────────
+  const EMA_PERIOD = 65   // Mom — one of the chart's EMA family (was 50 until 2026-12-20)
   let trendContext      = 'NEUTRAL'
   let weeklyEmaSlope    = null
   if (closes.length >= EMA_PERIOD + 10) {
@@ -326,7 +326,7 @@ export function detectWyckoff(highs, lows, closes, volumes) {
       (spring.confirmed
         ? 'Next bar confirmed the recovery. '
         : 'No next-bar confirmation yet — wait for a high-volume follow-through before entering. ') +
-      (trendBoost ? 'Trend context is bullish (50 EMA rising), adding confirmation.' : '')
+      (trendBoost ? 'Trend context is bullish (65 EMA rising), adding confirmation.' : '')
   } else if (utad) {
     const trendBoost = trendContext === 'DOWNTREND'
     phase      = 'UTAD'
@@ -344,7 +344,7 @@ export function detectWyckoff(highs, lows, closes, volumes) {
       (utad.confirmed
         ? 'Next bar confirmed the rejection. '
         : 'No next-bar confirmation yet. ') +
-      (trendBoost ? 'Trend context is bearish (50 EMA falling), adding confirmation.' : '')
+      (trendBoost ? 'Trend context is bearish (65 EMA falling), adding confirmation.' : '')
   } else if (buyingPressure > 0.55) {
     phase       = 'ACCUMULATION'
     signal      = 'BULLISH'

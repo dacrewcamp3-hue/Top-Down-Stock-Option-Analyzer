@@ -187,7 +187,7 @@ function TrendPill({ trendContext }) {
     <span
       className="wy-trend-pill"
       style={{ color, background: bg, borderColor: border }}
-      title="50-EMA slope on daily closes. Spring/UTAD confidence is boosted when trend context aligns."
+      title="65-EMA (Mom) slope on daily closes. Spring/UTAD confidence is boosted when trend context aligns."
     >
       {label}
     </span>
