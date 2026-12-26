@@ -114,7 +114,7 @@ export const EDU_LESSONS = [
       'Internal levels tend to give smaller reversals; external sweeps tend to give the violent moves.',
     ],
     system: [
-      'On the 4H, 1H, 15M and 5M charts the app marks the latest BoS and CHoCH (change of character) automatically; the "Sweeps" and "Blks" buttons switch liquidity sweeps and order blocks on. Fair value gaps are not drawn — mark those yourself.',
+      'On the 4H, 1H, 15M and 5M charts the app marks the latest BoS and CHoCH (change of character) automatically; the "Sweeps" and "Blks" buttons switch liquidity sweeps and order blocks on. Open (never-filled) fair value gaps are drawn on every timeframe as shaded boxes labeled "FVG ↑" / "FVG ↓" — the "FVG" button in ⚙ switches them off.',
       'Treat all of these as extra context on top of the gates, never as a replacement for them.',
       'A sweep below a 4H low that then gets two 4H closes back above the 8 EMA is the app\'s trigger and the smart-money pattern lining up — that is a strong combination.',
     ],
@@ -566,6 +566,7 @@ export const EDU_LESSONS = [
       '50–61.8% = deep: caution — the 65 EMA is the last major support; enter only on a strong 2-bar close back above the 15 EMA.',
       '61.8–78.6% = full retracement: avoid, wait for new structure. 78.6% or more = potential reversal: do not enter in the old direction.',
       'So the popular "golden zone" (50–61.8%) is a caution zone in this system, not an automatic buy.',
+      'On the Charts tab, the PULLBACK strip above each chart grades how much of the last swing has been retraced on THAT timeframe, using these same bands. On 4H, 1H, 15M and 5M it also shades the 38.2–50% zone ("CALL ZONE" after a swing up, "PUT ZONE" after a swing down) and draws a dashed 61.8% "past here = avoid" line from the swing extreme.',
     ],
     avoid: [
       'Drawing the tool on random points. Use clear swing highs/lows on the timeframe you are trading.',
@@ -609,6 +610,7 @@ export const EDU_LESSONS = [
     ],
     system: [
       'This is what the Trade Score does for you in numbers. Your eyes add the levels and candles the score can\'t see.',
+      'The chart marks this for you with a gold "★ A+" tag: a reversal candle that tests at least two of — a 38.2/50/61.8% Fibonacci level, the 15/30/65 EMA, or a zone (order block, prior-day high/low, VWAP) — and closes back on the right side, with the trend (above the 65 EMA for longs, below for shorts). Hover it to see which levels lined up. It is a spot to watch, not an entry by itself.',
     ],
     avoid: [
       'Forcing confluence by drawing more Fibonacci tools until one lines up.',

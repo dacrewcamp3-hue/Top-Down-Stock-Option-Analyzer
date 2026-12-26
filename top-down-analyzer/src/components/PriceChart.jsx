@@ -1,5 +1,6 @@
 import { useMemo, useState, useRef, useEffect, useId } from 'react'
 import { calcSMC, fibKeyLevels } from '../utils/indicators'
+import { chartPullback, findConfluenceSpots, activeFvgs } from '../utils/chartSetups'
 import { useEmaNames } from '../utils/emaNames'
 import { FAST_EMA } from '../utils/fastEma'
 import { withEmaWarmup } from '../utils/emaWarmup'
@@ -388,6 +389,9 @@ export default function PriceChart({
   const [showRS,        setShowRS]        = useState(false)
   const [showSweeps,    setShowSweeps]    = useState(false)
   const [showOBs,       setShowOBs]       = useState(false)
+  const [showDepth,     setShowDepth]     = useState(true)    // pullback-depth strip + entry-zone band
+  const [showSpots,     setShowSpots]     = useState(true)    // A+ confluence markers
+  const [showFVG,       setShowFVG]       = useState(true)    // open fair value gaps
   const [showTools,     setShowTools]     = useState(false)
   const toolsRef = useRef(null)
   // Chart tools panel: Escape or a click anywhere outside it closes the panel
@@ -1413,6 +1417,11 @@ export default function PriceChart({
     }
   }, [d?.rsiDivs?.length])  // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Pullback depth for THIS chart's latest swing (Move Classifier bands) — real OHLC, full history
+  const pullback = useMemo(() => {
+    try { return chartPullback({ highs, lows, closes, volumes }) } catch { return null }
+  }, [closes, highs, lows, volumes])
+
   // ── Mouse handlers ────────────────────────────────────────────────────────
   function svgCoords(e) {
     const rect = svgRef.current?.getBoundingClientRect()
@@ -1652,6 +1661,33 @@ export default function PriceChart({
   const { bos, choch, sweeps, fvgs } = smcData ?? { bos: [], choch: [], sweeps: [], fvgs: [] }
   const showSMC = ['4H', '1H', '15M', '5M'].includes(timeframe)
   const isLive   = panOffset === 0
+
+  // ── Pullback zone, A+ confluence spots, open FVGs (logic in utils/chartSetups.js) ──
+  const pbStart  = pullback ? pullback.extremeIdx - d.s : null   // window index of the swing extreme
+  const pbZoneOn = !!(showDepth && pullback && isIntraTf && pbStart < nb
+    && !['TRENDING', 'REVERSAL'].includes(pullback.type))
+  const confluenceSpots = showSpots ? (() => {
+    // Prior-day high/low only exist for bars of the current session
+    let todayStart = Infinity
+    if (isIntraTf && ts[nb - 1]) {
+      const dk = t => new Date(t * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' })
+      const last = dk(ts[nb - 1])
+      todayStart = nb - 1
+      while (todayStart > 0 && ts[todayStart - 1] && dk(ts[todayStart - 1]) === last) todayStart--
+    }
+    const levels = []
+    if (prevDayH != null) levels.push({ p: prevDayH, name: 'Prior-day high', fromI: todayStart - 1 })
+    if (prevDayL != null) levels.push({ p: prevDayL, name: 'Prior-day low',  fromI: todayStart - 1 })
+    return findConfluenceSpots({
+      h, l, c: d.c, reversals: displayReversals, e15, e30, e65, vwap: vwapArr,
+      fibLevels: pullback ? [['38.2%', pullback.fib.ret382], ['50%', pullback.fib.ret500], ['61.8%', pullback.fib.ret618]]
+        .map(([label, price]) => ({ label, price })) : [],
+      fibFromIdx: pbStart ?? Infinity,
+      zones: orderBlocks.map(ob => ({ kind: ob.kind, top: ob.top, bot: ob.bot, name: 'Order block', fromI: ob.i + 2 })),
+      levels, atr: atr14,
+    }).slice(-4)
+  })() : []
+  const openFvgs = showFVG ? activeFvgs(fvgs, d.priceMin, d.priceMax) : []
 
   // OHLCV display — uses hovered bar when crosshair is active, otherwise the last visible bar
   const dispO    = hov ? hov.o : opens[endIdx - 1]
@@ -1898,6 +1934,25 @@ export default function PriceChart({
                 color: showOBs ? '#22d3ee' : '#3a5a7a',
                 borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
               }}>Blks</button>
+              <span style={{ width: '100%', height: 1, background: '#0e1e30', margin: '2px 0' }} />
+              <button title="Pullback depth strip + 38.2–50% entry zone (on/off)" onClick={() => setShowDepth(v => !v)} style={{
+                background: showDepth ? '#04140c' : 'transparent',
+                border: `1px solid ${showDepth ? '#34d399' : '#1e2d45'}`,
+                color: showDepth ? '#34d399' : '#3a5a7a',
+                borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+              }}>Depth</button>
+              <button title="A+ confluence spots: reversal candle at stacked Fib / EMA / zone, with the trend (on/off)" onClick={() => setShowSpots(v => !v)} style={{
+                background: showSpots ? '#140f02' : 'transparent',
+                border: `1px solid ${showSpots ? '#fbbf24' : '#1e2d45'}`,
+                color: showSpots ? '#fbbf24' : '#3a5a7a',
+                borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+              }}>A+</button>
+              <button title="Open fair value gaps (on/off)" onClick={() => setShowFVG(v => !v)} style={{
+                background: showFVG ? '#03130f' : 'transparent',
+                border: `1px solid ${showFVG ? '#2dd4bf' : '#1e2d45'}`,
+                color: showFVG ? '#2dd4bf' : '#3a5a7a',
+                borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+              }}>FVG</button>
               {curLines.length > 0 && (
                 <button onClick={() => setDrawings(prev => ({ ...prev, [curKey]: [] }))} style={{
                   background: 'transparent', border: '1px solid #1e2d45', color: '#3a5a7a',
@@ -1961,6 +2016,40 @@ export default function PriceChart({
         })}
         {hov && <span style={{ color: '#4a6888', fontSize: 9 }}>· at cursor</span>}
       </div>
+
+      {/* ── Pullback depth strip — how deep is the pullback on THIS timeframe ── */}
+      {showDepth && pullback && (() => {
+        const pb   = pullback
+        const up   = pb.isUptrend
+        const pct  = pb.retracePct
+        const pctTxt = pct <= 0 ? '0%' : pct > 100 ? '100%+' : `${Math.round(pct)}%`
+        const emaTxt = pb.emaSupport
+          ? `${up ? 'holding above' : 'holding below'} EMA ${pb.emaSupport}`
+          : `${up ? 'below' : 'back above'} EMA 65 — trend weakening`
+        const BANDS = [[0, 23.6, '#10b981'], [23.6, 38.2, '#34d399'], [38.2, 50, '#a3e635'],
+          [50, 61.8, '#f59e0b'], [61.8, 78.6, '#f97316'], [78.6, 100, '#ef4444']]
+        const mark = Math.max(0, Math.min(100, pct))
+        return (
+          <div className="pc-depth" title={pb.description}>
+            <span className="pc-depth-lbl">PULLBACK</span>
+            <span className="pc-depth-meter" aria-hidden="true">
+              {BANDS.map(([a, b, col]) => (
+                <span key={a} style={{ left: `${a}%`, width: `${b - a}%`, background: col }} />
+              ))}
+              <i style={{ left: `${mark}%` }} />
+            </span>
+            <span className="pc-depth-pct" style={{ color: pb.color }}>{pctTxt}</span>
+            <span className="pc-depth-sub">retraced</span>
+            <span className="pc-depth-type" style={{ color: pb.color }}>{pb.label}</span>
+            <span className="pc-depth-dot">·</span>
+            <span className="pc-depth-ema">{emaTxt}</span>
+            <span className="pc-depth-act" style={{ color: pb.actionColor, borderColor: `${pb.actionColor}55` }}>{pb.actionLabel}</span>
+            <span className="pc-depth-swing">
+              last swing {up ? 'up' : 'down'} ${fmtPx(up ? pb.trough : pb.peak)} → ${fmtPx(up ? pb.peak : pb.trough)}
+            </span>
+          </div>
+        )
+      })()}
 
       {/* ── Insight banner — surfaces key signals automatically ── */}
       {d?.rsiDivs?.length > 0 && (() => {
@@ -2520,6 +2609,55 @@ export default function PriceChart({
           })
         })()}
 
+        {/* ── Open fair value gaps — unfilled 3-candle imbalances, extended to now ── */}
+        {openFvgs.map((g, k) => {
+          const col = g.kind === 'bull' ? '#2dd4bf' : '#fb7185'
+          const x1  = xOf(Math.max(0, g.startI - 1))
+          const x2  = VW - PR
+          const yT  = Math.max(PT, yOf(g.top))
+          const yB  = Math.min(PH, yOf(g.bot))
+          if (yB - yT <= 0 || x1 >= x2) return null
+          const zh  = Math.max(1.5, yB - yT)
+          const lblY = zh >= 9 ? yT + zh / 2 + 3 : (g.kind === 'bull' ? yB + 9 : yT - 3)
+          return (
+            <g key={`fvg-${k}`} pointerEvents="none">
+              <rect x={x1} y={yT} width={x2 - x1} height={zh} fill={col} fillOpacity="0.09" />
+              <rect x={x1} y={yT} width={2} height={zh} fill={col} opacity="0.85" />
+              {/* Label just right of the gap candle: an unfilled gap has no candles inside it after that */}
+              <text x={x1 + bw / 2 + 4} y={lblY} fontSize="7.5" fontWeight="800" fill={col} opacity="0.9" letterSpacing="0.3">
+                {g.kind === 'bull' ? 'FVG ↑' : 'FVG ↓'}
+              </text>
+            </g>
+          )
+        })}
+
+        {/* ── Pullback entry zone (38.2–50%) + 61.8% line — intraday, from the swing extreme ── */}
+        {pbZoneOn && (() => {
+          const up  = pullback.isUptrend
+          const col = up ? '#10b981' : '#ef4444'
+          const x1  = pbStart > 0 ? xOf(pbStart) : PL
+          const x2  = VW - PR
+          const yA  = yOf(pullback.zoneHi), yZ = yOf(pullback.zoneLo)
+          const top = Math.max(PT, yA), bot = Math.min(PH, yZ)
+          const y618 = yOf(pullback.line618)
+          return (
+            <g pointerEvents="none">
+              {bot > top && (
+                <>
+                  <rect x={x1} y={top} width={x2 - x1} height={bot - top} fill={col} fillOpacity="0.08" />
+                  {yA >= PT && <line x1={x1} y1={yA} x2={x2} y2={yA} stroke={col} strokeWidth="0.8" opacity="0.45" />}
+                  {yZ <= PH && <line x1={x1} y1={yZ} x2={x2} y2={yZ} stroke={col} strokeWidth="0.8" opacity="0.45" />}
+                </>
+              )}
+              {y618 > PT && y618 < PH && (
+                <>
+                  <line x1={x1} y1={y618} x2={x2} y2={y618} stroke="#f59e0b" strokeWidth="1" strokeDasharray="6,4" opacity="0.65" />
+                </>
+              )}
+            </g>
+          )
+        })()}
+
         {/* ── Confluence zones — all in pro; within 0.5% of price in simple ── */}
         {confluenceZones.filter(z => Math.abs(z.price - topClose) / topClose < 0.02).map((z, i) => {
           const zy = z.y
@@ -2862,6 +3000,56 @@ export default function PriceChart({
               >
                 {sig.label}
               </text>
+            </g>
+          )
+        })}
+
+        {/* ── Pullback zone labels — pills drawn above the candles so they stay readable ── */}
+        {pbZoneOn && (() => {
+          const up   = pullback.isUptrend
+          const col  = up ? '#10b981' : '#ef4444'
+          const lx   = (pbStart > 0 ? xOf(pbStart) : PL) + 6
+          const yA   = yOf(pullback.zoneHi), yZ = yOf(pullback.zoneLo)
+          const top  = Math.max(PT, yA), bot = Math.min(PH, yZ)
+          const y618 = yOf(pullback.line618)
+          const pill = (y, text, c, w) => (
+            <g>
+              <rect x={lx} y={y - 9} width={w} height={12} rx="2" fill="#050d1a" fillOpacity="0.88"
+                stroke={c} strokeWidth="0.6" strokeOpacity="0.6" />
+              <text x={lx + 5} y={y} fontSize="7.5" fontWeight="800" fill={c} letterSpacing="0.3">{text}</text>
+            </g>
+          )
+          return (
+            <g pointerEvents="none">
+              {bot > top && pill(bot - top >= 14 ? top + 11 : top - 3, `${up ? 'CALL' : 'PUT'} ZONE 38.2–50%`, col, 90)}
+              {y618 > PT + 10 && y618 < PH - 10 && pill(up ? y618 + 11 : y618 - 3, '61.8% — past here = avoid', '#f59e0b', 118)}
+            </g>
+          )
+        })()}
+
+        {/* ── A+ confluence spots — gold column + "A+" tag next to the pattern arrow ── */}
+        {confluenceSpots.map((sp, k) => {
+          const r = displayReversals.find(x => x.barI === sp.barI && x.kind === sp.kind)
+          if (!r) return null
+          const bull  = sp.kind === 'bull'
+          const scale = r.volRatio >= 2.0 ? 1.45 : r.volRatio >= 1.5 ? 1.2 : r.volRatio < 0.8 ? 0.75 : 1.0
+          const ht    = Math.round(11 * scale)
+          const cy    = Math.max(PT + 20, Math.min(PH - 20, r.yMark))   // same anchor as the arrow
+          const pw2 = 30, ph2 = 13
+          let py = bull ? cy + 13 : cy - 13 - ph2 - 4
+          if (bull && py + ph2 > PH) py = cy - ht - ph2 - 4
+          if (!bull && py < PT) py = cy + ht + 4
+          const px = Math.max(PL, Math.min(VW - PR - pw2, r.x - pw2 / 2))
+          return (
+            <g key={`spot-${k}`} style={{ cursor: 'pointer' }}
+              onMouseEnter={e => setTooltip({ clientX: e.clientX, clientY: e.clientY, spot: sp })}
+              onMouseLeave={() => setTooltip(null)}>
+              <rect x={xOf(sp.barI) - bw / 2 - 3} y={PT} width={bw + 6} height={PH - PT}
+                fill="#fbbf24" fillOpacity="0.07" rx="1" />
+              <rect x={px} y={py} width={pw2} height={ph2} rx="3"
+                fill="#140f02" stroke="#fbbf24" strokeWidth="1.1" />
+              <text x={px + pw2 / 2} y={py + 9.5} textAnchor="middle" fontSize="8" fontWeight="900"
+                fill="#fbbf24" letterSpacing="0.3">★ A+</text>
             </g>
           )
         })}
@@ -3485,6 +3673,21 @@ export default function PriceChart({
       {tooltip && (() => {
         const left = Math.min(tooltip.clientX + 16, window.innerWidth - 252)
         const top  = Math.max(tooltip.clientY - 130, 8)
+
+        if (tooltip.spot) {
+          const sp   = tooltip.spot
+          const bull = sp.kind === 'bull'
+          return (
+            <div className="pc-rev-tooltip" style={{ position: 'fixed', left, top, zIndex: 9999, pointerEvents: 'none', width: 250 }}>
+              <div className="pc-tt-head" style={{ color: '#fbbf24' }}>★ A+ Confluence · {bull ? 'Long' : 'Short'}</div>
+              <div className="pc-tt-sub">{sp.pattern} at stacked {bull ? 'support' : 'resistance'}</div>
+              <div className="pc-tt-desc">
+                Candle + {sp.reasons.join(' + ')}, with the trend ({bull ? 'above' : 'below'} EMA 65).
+                Confirm with your entry rules before acting.
+              </div>
+            </div>
+          )
+        }
 
         if (tooltip.pat) {
           const { pat } = tooltip

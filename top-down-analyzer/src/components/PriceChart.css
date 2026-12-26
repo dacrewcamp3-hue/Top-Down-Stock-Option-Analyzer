@@ -406,3 +406,76 @@
   color: var(--text-muted);
   font-style: italic;
 }
+
+/* ── Pullback depth strip (chartSetups.chartPullback) ───────────────────── */
+.pc-depth {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 12px;
+  border-bottom: 1px solid #0e1e30;
+  background: #050f1c;
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: help;
+}
+.pc-depth-lbl {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #5a7896;
+}
+.pc-depth-meter {
+  position: relative;
+  width: 120px;
+  height: 7px;
+  border-radius: 4px;
+  overflow: visible;
+  background: #0b1a2c;
+  flex-shrink: 0;
+}
+.pc-depth-meter span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  opacity: 0.45;
+}
+.pc-depth-meter span:first-child { border-radius: 4px 0 0 4px; }
+.pc-depth-meter span:nth-child(6) { border-radius: 0 4px 4px 0; }
+.pc-depth-meter i {
+  position: absolute;
+  top: -3px;
+  width: 3px;
+  height: 13px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: #f1f5f9;
+  box-shadow: 0 0 0 1.5px #050f1c;
+}
+.pc-depth-pct {
+  font-size: 14px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+.pc-depth-type {
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+.pc-depth-dot { color: #2a4060; }
+.pc-depth-ema { color: #a9c1d9; font-weight: 600; }
+.pc-depth-act {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border: 1px solid;
+  border-radius: 10px;
+}
+.pc-depth-swing {
+  margin-left: auto;
+  color: #5a7896;
+  font-size: 10px;
+  font-family: monospace;
+}
+.pc-depth-sub { color: #5a7896; font-size: 10px; margin-left: -4px; }
