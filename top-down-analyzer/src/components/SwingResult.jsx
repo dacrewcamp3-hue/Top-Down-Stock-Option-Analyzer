@@ -1267,13 +1267,13 @@ function PatternPanel({ data, hsPatterns, contPatterns, currentPrice }) {
 // ── Fibonacci ──────────────────────────────────────────────────────────────────
 function FibTable({ fib }) {
   const { byPrice, currentZone, currentPrice, peak, trough, isUptrend,
-          crossBelow786, crossAbove382, level786, level382, extensions } = fib
+          crossBelowTrim, crossAboveEntry, trimLevel, entryLevel, extensions } = fib
   const currentAboveAll = currentPrice > byPrice[0].price
   const currentBelowAll = currentPrice < byPrice[byPrice.length - 1].price
   return (
     <div className="swing-fib-block">
       <div className="swing-block-title-row">
-        <span className="swing-block-title" data-tip="Fibonacci Levels: Natural support and resistance zones based on the Golden Ratio. After a move, price commonly retraces to 38.2%, 50%, or 61.8% before continuing. The 78.6% level is the last major support — if it breaks, the trend is likely reversing. Extensions (127.2%, 161.8%) are profit targets beyond the swing.">Fibonacci</span>
+        <span className="swing-block-title" data-tip="Fibonacci Levels: Natural support and resistance zones based on the Golden Ratio. Percentages measure how far price has pulled back from the latest swing (0% = the swing extreme). After a move, price commonly retraces to 38.2%, 50%, or 61.8% before continuing. The 78.6% level is the last major support — if it breaks, the trend is likely reversing. Extensions (127.2%, 161.8%) are profit targets beyond the swing.">Fibonacci</span>
         <span className={`fib-dir-tag ${isUptrend ? 'bull' : 'bear'}`}>{isUptrend ? '↑ UP' : '↓ DOWN'}</span>
       </div>
       <div className="fib-range-compact">
@@ -1281,10 +1281,10 @@ function FibTable({ fib }) {
         <span className="fib-range-sep">→</span>
         <span>Trough <strong>${fmt(trough)}</strong></span>
       </div>
-      {(crossBelow786 || crossAbove382) && (
+      {(crossBelowTrim || crossAboveEntry) && (
         <div className="fib-alerts">
-          {crossBelow786 && <div className="fib-alert fib-alert-bear"><span>↓</span><div><strong>TRIM / EXIT</strong><span> · 2 bars below 78.6% (${fmt(level786)})</span></div></div>}
-          {crossAbove382 && <div className="fib-alert fib-alert-bull"><span>↑</span><div><strong>POSSIBLE ENTRY</strong><span> · 2 bars above 38.2% (${fmt(level382)})</span></div></div>}
+          {crossBelowTrim && <div className="fib-alert fib-alert-bear"><span>↓</span><div><strong>TRIM / EXIT</strong><span> · 2 bars below the 23.6% retracement (${fmt(trimLevel)})</span></div></div>}
+          {crossAboveEntry && <div className="fib-alert fib-alert-bull"><span>↑</span><div><strong>POSSIBLE ENTRY</strong><span> · 2 bars back above the 61.8% retracement (${fmt(entryLevel)})</span></div></div>}
         </div>
       )}
       <div className="fib-levels">

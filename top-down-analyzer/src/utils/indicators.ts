@@ -332,17 +332,19 @@ export function calcFibonacci(highs, lows, closes, lookback = 120) {
   const isUptrend = troughIdx < peakIdx
   const currentPrice = closes[closes.length - 1]
 
-  // Standard charting convention:
-  // Uptrend  → anchor 0% at trough (swing low), 100% at peak (swing high)
-  // Downtrend → anchor 0% at peak  (swing high), 100% at trough (swing low)
+  // Standard retracement convention (same as charting platforms and classifyPullback):
+  // the % is how far price has pulled back FROM the latest swing extreme.
+  // Uptrend   → 0% at the peak (swing high), 100% at the trough; 61.8% = peak − 0.618 × range
+  // Downtrend → 0% at the trough (swing low), 100% at the peak; 61.8% = trough + 0.618 × range
   const levels = FIB_RATIOS.map(r => ({
     label: r.label,
     ratio: r.ratio,
     price: isUptrend
-      ? trough + range * r.ratio   // 0% = trough (bottom), 100% = peak (top)
-      : peak   - range * r.ratio,  // 0% = peak  (top),    100% = trough (bottom)
+      ? peak   - range * r.ratio
+      : trough + range * r.ratio,
     key: r.key,
   }))
+  const lvl = (label) => levels.find(lv => lv.label === label)?.price ?? null
 
   // Sort by price descending for display (always shows high → low)
   const byPrice = [...levels].sort((a, b) => b.price - a.price)
@@ -356,25 +358,24 @@ export function calcFibonacci(highs, lows, closes, lookback = 120) {
     }
   }
 
-  // 2-bar cross signals using the last 3 daily closes.
-  // Standard convention: uptrend 78.6% = near peak (high level); 38.2% = lower support.
-  // Uptrend:   losing 78.6% (dropping from near-peak) = trim/exit warning
-  //            reclaiming 38.2% (bouncing off lower support) = possible entry
-  // Downtrend: losing 38.2% (falling through lower bounce level) = trim/exit
-  //            reclaiming 78.6% (bouncing to near-high) = possible entry
-  const level786 = levels.find(lv => lv.label === '78.6%')?.price ?? null
-  const level382 = levels.find(lv => lv.label === '38.2%')?.price ?? null
+  // 2-bar cross signals using the last 3 daily closes (long-side reads, as before).
+  //   trimLevel  = 23.6% retracement — losing it on 2 closes = trim / exit warning
+  //   entryLevel = 61.8% retracement — reclaiming it on 2 closes = possible entry
+  // (Same prices the old trough-anchored "78.6%"/"38.2%" labels pointed at, except the
+  //  trim line now sits on the real 23.6% level instead of an unnamed 21.4% point.)
+  const trimLevel  = lvl('23.6%')
+  const entryLevel = lvl('61.8%')
   const nc = closes.length
 
-  const crossBelow786 = nc >= 3 && level786 != null
-    && closes[nc - 1] < level786
-    && closes[nc - 2] < level786
-    && closes[nc - 3] >= level786
+  const crossBelowTrim = nc >= 3 && trimLevel != null
+    && closes[nc - 1] < trimLevel
+    && closes[nc - 2] < trimLevel
+    && closes[nc - 3] >= trimLevel
 
-  const crossAbove382 = nc >= 3 && level382 != null
-    && closes[nc - 1] > level382
-    && closes[nc - 2] > level382
-    && closes[nc - 3] <= level382
+  const crossAboveEntry = nc >= 3 && entryLevel != null
+    && closes[nc - 1] > entryLevel
+    && closes[nc - 2] > entryLevel
+    && closes[nc - 3] <= entryLevel
 
   // Fibonacci extensions — project targets beyond the swing (take-profit levels)
   // Uptrend: targets above peak; Downtrend: targets below trough
@@ -391,8 +392,48 @@ export function calcFibonacci(highs, lows, closes, lookback = 120) {
 
   return {
     peak, trough, range, isUptrend, currentPrice, levels, byPrice, currentZone,
-    level786, level382, crossBelow786, crossAbove382, extensions,
+    trimLevel, entryLevel, crossBelowTrim, crossAboveEntry, extensions,
+    // Named levels for consumers (all standard-convention prices)
+    retracements: levels,
+    ret236: lvl('23.6%'), ret382: lvl('38.2%'), ret500: lvl('50%'),
+    ret618: lvl('61.8%'), ret786: lvl('78.6%'),
+    ext1272: extensions[0].price, ext1618: extensions[1].price,
   }
+}
+
+// Every Fibonacci line worth drawing / alerting on, with honest labels.
+// kind: 'swing' (0% / 100% anchors), 'ret' (retracements), 'ext' (extensions)
+export function fibKeyLevels(fib) {
+  if (!fib?.levels) return []
+  const out = fib.levels.map(lv => {
+    const isAnchor = lv.ratio === 0 || lv.ratio === 1
+    const atPeak = fib.isUptrend ? lv.ratio === 0 : lv.ratio === 1
+    return {
+      label: isAnchor ? (atPeak ? 'Swing high' : 'Swing low') : lv.label,
+      price: lv.price, ratio: lv.ratio, kind: isAnchor ? 'swing' : 'ret',
+    }
+  })
+  for (const e of fib.extensions ?? []) out.push({ label: `${e.label} ext`, price: e.price, ratio: null, kind: 'ext' })
+  return out.filter(x => Number.isFinite(x.price))
+}
+
+// Fibonacci profit targets in the trade's direction, nearest first:
+// key retracements (38.2 / 50 / 61.8) still ahead of price, the swing extreme, then extensions.
+export function fibTargets(fib, price, isCall) {
+  if (!fib || price == null || !Number.isFinite(price)) return []
+  return fibKeyLevels(fib)
+    .filter(l => l.kind !== 'ret' || [0.382, 0.5, 0.618].includes(l.ratio))
+    .filter(l => (isCall ? l.price > price : l.price < price))
+    .sort((a, b) => Math.abs(a.price - price) - Math.abs(b.price - price))
+}
+
+// Nearest Fibonacci level below (support) and above (resistance) the price.
+export function fibSupportResistance(fib, price) {
+  if (!fib || price == null || !Number.isFinite(price)) return { support: null, resistance: null }
+  const lv = fibKeyLevels(fib)
+  const below = lv.filter(l => l.price < price).sort((a, b) => b.price - a.price)[0] ?? null
+  const above = lv.filter(l => l.price > price).sort((a, b) => a.price - b.price)[0] ?? null
+  return { support: below, resistance: above }
 }
 
 // Average True Range (Wilder's smoothing) — measures volatility in dollar terms
@@ -654,7 +695,7 @@ export function classifyPullback(fibLevels, bars) {
   } else if (retracePct < 78.6) {
     type = 'RETRACEMENT'; label = 'RETRACEMENT'; color = '#f97316'
     actionLabel = 'AVOID — WAIT FOR STRUCTURE'; actionColor = '#f97316'
-    description = `${retracePct.toFixed(0)}% — this is a full retracement, not a simple pullback. Price has given back the majority of the recent ${isUptrend ? 'rally' : 'decline'} and the trend structure is in question. ${volumeSignal === 'SURGE' ? 'Volume surge confirms institutional repositioning is underway.' : ''} Do not trade in the original direction. Wait for a new base and 50 EMA reclaim with conviction before reconsidering.`
+    description = `${retracePct.toFixed(0)}% — this is a full retracement, not a simple pullback. Price has given back the majority of the recent ${isUptrend ? 'rally' : 'decline'} and the trend structure is in question. ${volumeSignal === 'SURGE' ? 'Volume surge confirms institutional repositioning is underway.' : ''} Do not trade in the original direction. Wait for a new base and a 65 EMA reclaim with conviction before reconsidering.`
   } else {
     type = 'REVERSAL'
     label = retracePct > 100 ? 'STRUCTURE BREAK' : 'POTENTIAL REVERSAL'

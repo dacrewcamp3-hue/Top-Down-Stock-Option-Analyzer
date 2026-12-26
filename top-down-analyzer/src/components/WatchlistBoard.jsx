@@ -179,7 +179,7 @@ export default function WatchlistBoard({ watchlist, onLoadTicker }) {
     <div className="wlb-root">
       <div className="wlb-header">
         <div>
-          <div className="wlb-title">PRE-MARKET WATCHLIST</div>
+          <div className="wlb-title"><span className="wlb-title-icon">◆</span> PRE-MARKET WATCHLIST</div>
           <div className="wlb-sub">
             {scannedAt
               ? `Scanned ${watchlist.length} ticker${watchlist.length !== 1 ? 's' : ''} · ${scannedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
@@ -216,6 +216,20 @@ export default function WatchlistBoard({ watchlist, onLoadTicker }) {
         </div>
       ) : results.length > 0 ? (
         <>
+          {(() => {
+            const nCall  = results.filter(r => r.signal === 'CALL').length
+            const nPut   = results.filter(r => r.signal === 'PUT').length
+            const nNone  = results.length - nCall - nPut
+            const nReady = results.filter(r => (r.readiness ?? 0) >= 70).length
+            return (
+              <div className="wlb-summary">
+                <span className="wlb-chip wlb-chip-call" data-tip="Tickers with a CALL signal">▲ {nCall} CALL</span>
+                <span className="wlb-chip wlb-chip-put" data-tip="Tickers with a PUT signal">▼ {nPut} PUT</span>
+                <span className="wlb-chip wlb-chip-none" data-tip="Tickers with conflicting or weak signals">{nNone} NO TRADE</span>
+                <span className="wlb-chip wlb-chip-ready" data-tip="Readiness ≥ 70 — key entry conditions favorable">● {nReady} READY</span>
+              </div>
+            )
+          })()}
           {calRisk !== 'clear' && (
             <div style={{
               padding: '4px 12px', fontSize: 10, fontWeight: 600,
@@ -274,13 +288,15 @@ export default function WatchlistBoard({ watchlist, onLoadTicker }) {
               const cycleTip = r.cyclePhase ? `Cycle phase: ${r.cyclePhase}. ${r.cyclePhase === 'Accumulation' ? 'Early buying phase — smart money is positioning.' : r.cyclePhase === 'Expansion' ? 'Uptrend phase — best time to hold calls.' : r.cyclePhase === 'Distribution' ? 'Late uptrend — risk is rising, consider taking profits.' : r.cyclePhase === 'Contraction' ? 'Downtrend phase — avoid calls, consider puts or cash.': 'Monitor for cycle direction.'}` : 'Cycle data not available.'
               return (
                 <div key={r.ticker}
-                  className={`wlb-row${newSignals[r.ticker] ? ' wlb-row-new' : ''}`}
+                  className={`wlb-row wlb-row-${r.signal === 'CALL' ? 'call' : r.signal === 'PUT' ? 'put' : 'none'}${newSignals[r.ticker] ? ' wlb-row-new' : ''}`}
                   onClick={() => onLoadTicker?.(r.ticker)}
                   data-tip={`${r.ticker} — click to load for full analysis.`}>
                   <span className="wlb-rank">{i + 1}</span>
                   <span className="wlb-ticker">{r.ticker}</span>
-                  <span className="wlb-sig" style={{ color: sigClr }} data-tip={sigTip}>
-                    {r.signal === 'CALL' ? '▲ CALL' : r.signal === 'PUT' ? '▼ PUT' : r.signal}
+                  <span data-tip={sigTip}>
+                    <span className="wlb-sig" style={{ color: sigClr, borderColor: `${sigClr}66`, background: `${sigClr}1f` }}>
+                      {r.signal === 'CALL' ? '▲ CALL' : r.signal === 'PUT' ? '▼ PUT' : 'NO TRADE'}
+                    </span>
                   </span>
                   <span className="wlb-score" style={{ color }}
                     data-tip={`Quick Scan Score: ${r.score}% of checks passing. ${r.score >= 75 ? 'A+ — strong alignment across key filters.' : r.score >= 63 ? 'A — solid setup, most signals agree. CALL/PUT signal active.' : r.score >= 50 ? 'B — moderate setup, some signals missing.' : 'C — weak or conflicting signals. Wait for better conditions.'}`}>

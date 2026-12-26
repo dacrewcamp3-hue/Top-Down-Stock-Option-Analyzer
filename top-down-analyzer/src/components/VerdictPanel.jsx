@@ -158,15 +158,15 @@ export default function VerdictPanel({
     if (isCall) {
       const below = rets.filter(r => r.price < currentPrice).sort((a, b) => b.price - a.price)
       stopPrice = below.length > 0 ? below[0].price : currentPrice * 0.98
-      stopLabel = below.length > 0 ? below[0].label : '2% below entry'
+      stopLabel = below.length > 0 ? `Fib ${below[0].label} retracement` : '2% below entry'
       const above = exts.filter(e => e.price > currentPrice).sort((a, b) => a.price - b.price)
-      if (above.length > 0) { targetPrice = above[0].price; targetLabel = above[0].label }
+      if (above.length > 0) { targetPrice = above[0].price; targetLabel = `Fib ${above[0].label} extension` }
     } else {
       const above = rets.filter(r => r.price > currentPrice).sort((a, b) => a.price - b.price)
       stopPrice = above.length > 0 ? above[0].price : currentPrice * 1.02
-      stopLabel = above.length > 0 ? above[0].label : '2% above entry'
+      stopLabel = above.length > 0 ? `Fib ${above[0].label} retracement` : '2% above entry'
       const below = exts.filter(e => e.price < currentPrice).sort((a, b) => b.price - a.price)
-      if (below.length > 0) { targetPrice = below[0].price; targetLabel = below[0].label }
+      if (below.length > 0) { targetPrice = below[0].price; targetLabel = `Fib ${below[0].label} extension` }
     }
 
     if (targetPrice != null) {

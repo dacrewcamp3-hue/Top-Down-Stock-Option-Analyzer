@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { playTone } from '../utils/audioAlerts'
 import { pushAlert } from './AlertCenter'
+import { fibKeyLevels } from '../utils/indicators'
 import './PriceLevelAlerts.css'
 
 const BASE = '/yf-api/v8/finance/chart'
@@ -80,17 +81,11 @@ export default function PriceLevelAlerts({ currentTicker, fibLevels, orbRetest }
   // Build quick-add chips from Fib levels and ORB
   const quickLevels = []
   if (currentTicker && fibLevels) {
-    const fibOrder = [
-      ['0.0 (Low)',  fibLevels['0.0'],   'below'],
-      ['23.6%',      fibLevels['23.6'],  'below'],
-      ['38.2%',      fibLevels['38.2'],  'below'],
-      ['50.0%',      fibLevels['50.0'],  'below'],
-      ['61.8%',      fibLevels['61.8'],  'above'],
-      ['78.6%',      fibLevels['78.6'],  'above'],
-      ['100% (High)',fibLevels['100.0'], 'above'],
-    ]
-    for (const [label, lvl, dir] of fibOrder) {
-      if (lvl != null && lvl > 0) quickLevels.push({ label, price: lvl, dir, kind: 'fib' })
+    // Alert direction follows where the level sits vs the last close: above → "crosses above", below → "crosses below"
+    const ref = fibLevels.currentPrice
+    for (const l of fibKeyLevels(fibLevels)) {
+      if (l.ratio === 0.886 || !(l.price > 0)) continue
+      quickLevels.push({ label: l.kind === 'ret' ? `Fib ${l.label}` : l.label, price: l.price, dir: ref != null && l.price < ref ? 'below' : 'above', kind: 'fib' })
     }
   }
   if (currentTicker && orbRetest?.orHigh) {

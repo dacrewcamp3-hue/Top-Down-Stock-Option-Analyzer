@@ -1,4 +1,5 @@
 import './ExitPlan.css'
+import { computeExitPlan } from '../utils/exitPlan'
 
 const f2 = v => v != null ? (+v).toFixed(2) : '—'
 const pct = (val, ref) => ref ? ((val - ref) / ref * 100).toFixed(1) : null
@@ -11,62 +12,8 @@ function pctLabel(val, ref, isCall) {
   return `${arrow}${Math.abs(n).toFixed(1)}%`
 }
 
-function computePlan({ currentPrice, direction, atr, fibLevels, volumeProfile }) {
-  if (!currentPrice || !direction || direction === 'NO TRADE') return null
-  const isCall = direction === 'CALL'
-
-  // ── Stop Loss — 1.5× ATR from current price ─────────────────────────────
-  let stop = null, stopNote = ''
-  if (atr != null && atr > 0) {
-    stop     = isCall ? currentPrice - atr * 1.5 : currentPrice + atr * 1.5
-    stopNote = `1.5× ATR (${f2(atr)}) ${isCall ? 'below' : 'above'} entry`
-  }
-
-  // ── Collect all Fib levels and filter to correct side ───────────────────
-  const allFib = [
-    fibLevels?.ext100  != null ? { val: fibLevels.ext100,  label: 'Fib 1.0 Ext.'    } : null,
-    fibLevels?.ext618  != null ? { val: fibLevels.ext618,  label: 'Fib 1.618 Ext.'  } : null,
-    fibLevels?.ret382  != null ? { val: fibLevels.ret382,  label: 'Fib 38.2% Ret.'  } : null,
-    fibLevels?.ret618  != null ? { val: fibLevels.ret618,  label: 'Fib 61.8% Ret.'  } : null,
-  ].filter(Boolean)
-
-  const targets = isCall
-    ? allFib.filter(f => f.val > currentPrice).sort((a, b) => a.val - b.val)
-    : allFib.filter(f => f.val < currentPrice).sort((a, b) => b.val - a.val)
-
-  // Fill missing targets from volume profile or ATR multiples
-  if (targets.length === 0 && volumeProfile?.vah != null && isCall && volumeProfile.vah > currentPrice)
-    targets.push({ val: volumeProfile.vah, label: 'Volume Area High (VAH)' })
-  if (targets.length === 0 && volumeProfile?.val != null && !isCall && volumeProfile.val < currentPrice)
-    targets.push({ val: volumeProfile.val, label: 'Volume Area Low (VAL)' })
-
-  // ATR fallback if still no targets
-  if (targets.length < 2 && atr != null && atr > 0) {
-    const t1 = isCall ? currentPrice + atr * 2 : currentPrice - atr * 2
-    const t2 = isCall ? currentPrice + atr * 4 : currentPrice - atr * 4
-    if (targets.length === 0) targets.push({ val: t1, label: '2× ATR target' })
-    targets.push({ val: t2, label: '4× ATR target' })
-  }
-
-  const target1 = targets[0] ?? null
-  const target2 = targets[1] ?? targets[0] ?? null
-
-  // ── Risk / Reward ────────────────────────────────────────────────────────
-  const riskDist = stop != null ? Math.abs(currentPrice - stop) : null
-  const rr1 = riskDist && target1 ? (Math.abs(target1.val - currentPrice) / riskDist).toFixed(1) : null
-  const rr2 = riskDist && target2 ? (Math.abs(target2.val - currentPrice) / riskDist).toFixed(1) : null
-
-  // ── Dollar risk at 1% account size ──────────────────────────────────────
-  const account    = +(localStorage.getItem('rp_account')  || 25000)
-  const riskPctPre = +(localStorage.getItem('rp_risk_pct') || 1.0)
-  const maxRisk    = account * (riskPctPre / 100)
-  const shares     = riskDist && riskDist > 0 ? Math.floor(maxRisk / riskDist) : null
-
-  return { stop, stopNote, target1, target2, rr1, rr2, riskDist, maxRisk, shares, account, isCall }
-}
-
 export default function ExitPlan({ currentPrice, direction, atr, fibLevels, volumeProfile, tradeScore }) {
-  const plan = computePlan({ currentPrice, direction, atr, fibLevels, volumeProfile })
+  const plan = computeExitPlan({ currentPrice, direction, atr, fibLevels, volumeProfile })
   if (!plan) return null
 
   const { stop, stopNote, target1, target2, rr1, rr2, riskDist, maxRisk, shares, account, isCall } = plan

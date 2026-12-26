@@ -1,5 +1,5 @@
 import { useMemo, useState, useRef, useEffect, useId } from 'react'
-import { calcSMC } from '../utils/indicators'
+import { calcSMC, fibKeyLevels } from '../utils/indicators'
 import { useEmaNames } from '../utils/emaNames'
 import { FAST_EMA } from '../utils/fastEma'
 import { withEmaWarmup } from '../utils/emaWarmup'
@@ -1344,11 +1344,7 @@ export default function PriceChart({
       if (lastE200 != null) allLevels.push({ p: lastE200, name: 'E200' })
       if (lastVwap != null) allLevels.push({ p: lastVwap, name: 'VWAP' })
       // Fibonacci levels
-      if (fibLevels) {
-        Object.entries(fibLevels).forEach(([k, v]) => {
-          if (typeof v === 'number') allLevels.push({ p: v, name: k })
-        })
-      }
+      fibKeyLevels(fibLevels).forEach(l => allLevels.push({ p: l.price, name: `Fib ${l.label}` }))
       // S/R zones
       srZones.forEach(z => allLevels.push({ p: z.price, name: z.kind === 'resistance' ? 'Res' : 'Sup' }))
 
@@ -1649,11 +1645,9 @@ export default function PriceChart({
     ? d.priceMin + (1 - (crosshair.sy - PT) / d.ph) * (d.priceMax - d.priceMin)
     : null
 
-  const fibLines = fibLevels
-    ? Object.entries(fibLevels)
-        .filter(([, p]) => p > d.priceMin && p < d.priceMax)
-        .map(([label, p]) => ({ label, p, y: yOf(p) }))
-    : []
+  const fibLines = fibKeyLevels(fibLevels)
+    .filter(l => l.price > d.priceMin && l.price < d.priceMax)
+    .map(l => ({ label: `Fib ${l.label}`, p: l.price, y: yOf(l.price) }))
 
   const { bos, choch, sweeps, fvgs } = smcData ?? { bos: [], choch: [], sweeps: [], fvgs: [] }
   const showSMC = ['4H', '1H', '15M', '5M'].includes(timeframe)

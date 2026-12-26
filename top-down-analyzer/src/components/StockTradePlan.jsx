@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import './StockTradePlan.css'
+import { fibKeyLevels } from '../utils/indicators'
 
 const f2  = v => v != null ? (+v).toFixed(2) : '—'
 const f0  = v => v != null ? Math.round(+v).toLocaleString() : '—'
@@ -679,10 +680,8 @@ function ResistanceFrictionMap({ targetPrices, fibLevels, dailyBars, direction }
     if (pdH > 0) levels.push({ price: pdH, label: 'Prev Day High' })
     if (pdL > 0) levels.push({ price: pdL, label: 'Prev Day Low' })
   }
-  if (fibLevels && typeof fibLevels === 'object') {
-    Object.entries(fibLevels).forEach(([k, v]) => {
-      if (typeof v === 'number' && v > 0) levels.push({ price: v, label: `Fib ${k}` })
-    })
+  for (const l of fibKeyLevels(fibLevels)) {
+    if (l.price > 0) levels.push({ price: l.price, label: `Fib ${l.label}` })
   }
   if (!levels.length) return null
 

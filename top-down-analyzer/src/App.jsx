@@ -68,6 +68,7 @@ import StandDownBanner, { DailyLossGuard } from './components/StandDownBanner'
 const MorningBriefing = lazy(() => import('./components/MorningBriefing'))
 import RRPlanner from './components/RRPlanner'
 const InsightCenter = lazy(() => import('./components/InsightCenter'))
+const Education = lazy(() => import('./components/Education'))
 import './App.css'
 
 // ── Market session detection ──────────────────────────────────────────────────
@@ -1542,6 +1543,7 @@ export default function App() {
           ['spx',      'S&P 500',  'See what any amount invested in the S&P 500 in any year since 1993 would be worth today — the wealth escalator.'],
           ['briefing', 'AM Brief', 'Pre-market game plan — regime check, economic calendar, and your daily trade plan.'],
           ['insight',  'Insight',  'Weight of evidence, AI analysis, regime memory, outcome range, and decision audit trail.'],
+          ['learn',    'Learn',    'Education — market structure, candlesticks, levels, Fibonacci, volume and risk, explained through your own rules and EMAs.'],
         ].map(([id, label, tip]) => (
           <button
             key={id}
@@ -2186,6 +2188,9 @@ export default function App() {
           masterSignal={masterSignal}
         />
       )}
+
+      {/* ── Learn tab ── */}
+      {activeTab === 'learn' && <Education />}
 
       </ErrorBoundary>
       </Suspense>

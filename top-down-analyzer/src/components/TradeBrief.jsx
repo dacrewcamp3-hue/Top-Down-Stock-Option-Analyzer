@@ -3,7 +3,7 @@
 
 import { useMemo, useState, useEffect, useRef } from 'react'
 import { generateRecommendations, generateSpreads } from '../utils/fetchOptions'
-import { classifyPullback, calcATR } from '../utils/indicators'
+import { classifyPullback, calcATR, fibKeyLevels, fibTargets, fibSupportResistance } from '../utils/indicators'
 import { useEmaNames } from '../utils/emaNames'
 import { FAST_EMA } from '../utils/fastEma'
 import { runBacktest } from '../utils/runBacktest'
@@ -12,10 +12,17 @@ import { getUpcomingEvents } from '../utils/economicCalendar'
 import VerdictPanel from './VerdictPanel'
 import TradePlan from './TradePlan'
 import ExitPlan from './ExitPlan'
+import { computeExitPlan } from '../utils/exitPlan'
 import './TradeBrief.css'
 
 const f2 = v => (v != null && !isNaN(v)) ? (+v).toFixed(2) : '—'
 const f0 = v => (v != null && !isNaN(v)) ? Math.round(+v).toLocaleString() : '—'
+
+// Stop fallback when ATR is unavailable: nearest Fib level beyond entry.
+function fibStop(fibLevels, price, isCall) {
+  const { support, resistance } = fibSupportResistance(fibLevels, price)
+  return (isCall ? support?.price : resistance?.price) ?? null
+}
 
 // ── Score arc (SVG gauge) ────────────────────────────────────────────────────
 function ScoreArc({ score, color }) {
@@ -170,10 +177,10 @@ function KeyLevels({ fibLevels, orbRetest, currentPrice, direction }) {
   if (orbRetest?.orLow)  levels.push({ label: 'OR Low',  value: orbRetest.orLow,  type: 'orb' })
 
   if (fibLevels) {
-    if (fibLevels.ret618 != null) levels.push({ label: 'Fib 61.8% Ret.', value: fibLevels.ret618, type: 'ret' })
-    if (fibLevels.ret382 != null) levels.push({ label: 'Fib 38.2% Ret.', value: fibLevels.ret382, type: 'ret' })
-    if (fibLevels.ext100 != null) levels.push({ label: 'Fib 1.0 Ext.',   value: fibLevels.ext100, type: 'ext' })
-    if (fibLevels.ext618 != null) levels.push({ label: 'Fib 1.618 Ext.', value: fibLevels.ext618, type: 'ext' })
+    for (const l of fibKeyLevels(fibLevels)) {
+      if (l.kind === 'ext') levels.push({ label: `Fib ${l.label}.`, value: l.price, type: 'ext' })
+      else if (l.ratio === 0.382 || l.ratio === 0.618) levels.push({ label: `Fib ${l.label} Ret.`, value: l.price, type: 'ret' })
+    }
   }
 
   if (!levels.length) return null
@@ -2046,9 +2053,8 @@ function ThetaRaceCard({ rec, atr, currentPrice, fibLevels, direction }) {
   const winning    = deltaDay >= thetaDay
   const ratio      = thetaDay > 0 ? deltaDay / thetaDay : 0
 
-  const t1         = isCall
-    ? (fibLevels?.ext100 ?? currentPrice + atr * 2)
-    : (fibLevels?.ext100 ?? currentPrice - atr * 2)
+  const t1         = fibTargets(fibLevels, currentPrice, isCall)[0]?.price
+    ?? (isCall ? currentPrice + atr * 2 : currentPrice - atr * 2)
   const moveNeeded = Math.abs(t1 - currentPrice)
   const daysToT1   = +(moveNeeded / atr).toFixed(1)
   const totalDecay = +(daysToT1 * thetaDay).toFixed(0)
@@ -2258,15 +2264,18 @@ function MarketConditionBar({ breadthData, vixData, adxSignal, dayType }) {
 }
 
 // ── The Play Hero Card ─────────────────────────────────────────────────────
-function ThePlayHeroCard({ direction, currentPrice, fibLevels, swingTargets, atr, qty }) {
+function ThePlayHeroCard({ direction, currentPrice, fibLevels, plan, atr, qty }) {
   if (!direction || direction === 'NO TRADE' || !currentPrice) return null
   const isCall = direction === 'CALL'
   const entry = currentPrice
   const stop = atr
     ? parseFloat((isCall ? currentPrice - atr * 1.5 : currentPrice + atr * 1.5).toFixed(2))
-    : (isCall ? (fibLevels?.support ?? fibLevels?.fib61) : (fibLevels?.resistance ?? fibLevels?.fib38)) ?? null
-  const t1 = swingTargets?.t1 ?? fibLevels?.r1 ?? null
-  const t2 = swingTargets?.t2 ?? fibLevels?.r2 ?? null
+    : fibStop(fibLevels, currentPrice, isCall)
+  // Same targets as the Exit Plan card, so the Brief shows one set of numbers
+  const t1 = plan?.target1?.val ?? null
+  const t2 = plan?.target2?.val ?? null
+  const t1Src = plan?.target1?.label ?? null
+  const t2Src = plan?.target2?.label ?? null
   const risk = stop ? Math.abs(entry - stop) : null
   const reward = t1 ? Math.abs(t1 - entry) : null
   const rr = reward && risk && risk > 0 ? (reward / risk).toFixed(1) : null
@@ -2275,8 +2284,8 @@ function ThePlayHeroCard({ direction, currentPrice, fibLevels, swingTargets, atr
   const cells = [
     { lbl: 'ENTRY', val: `$${f2(entry)}`, sub: 'near market', cls: '' },
     { lbl: 'STOP',  val: stop ? `$${f2(stop)}` : '—', sub: atr ? '1.5×ATR' : 'fib level', cls: 'tb-play-stop' },
-    { lbl: 'T1',    val: t1 ? `$${f2(t1)}` : '—', sub: swingTargets?.t1 ? 'swing' : 'fib R1', cls: 'tb-play-t1' },
-    { lbl: 'T2',    val: t2 ? `$${f2(t2)}` : '—', sub: swingTargets?.t2 ? 'swing' : 'fib R2', cls: 'tb-play-t2' },
+    { lbl: 'T1',    val: t1 ? `$${f2(t1)}` : '—', sub: t1Src ?? 'no target', cls: 'tb-play-t1' },
+    { lbl: 'T2',    val: t2 ? `$${f2(t2)}` : '—', sub: t2Src ?? 'no target', cls: 'tb-play-t2' },
   ]
   return (
     <div className="tb-play-hero">
@@ -2321,7 +2330,7 @@ function TradeInvalidationCard({ direction, adxSignal, fibLevels, currentPrice }
     `weekly trend flips ${isCall ? 'bearish' : 'bullish'}`,
   ]
   if (fibLevels && currentPrice) {
-    const lvl = isCall ? (fibLevels.support ?? fibLevels.fib61) : (fibLevels.resistance ?? fibLevels.fib38)
+    const lvl = fibStop(fibLevels, currentPrice, isCall)
     if (lvl) items.push(`key ${isCall ? 'support' : 'resistance'} at $${f2(lvl)} breaks on daily close`)
   }
   return (
@@ -2421,7 +2430,7 @@ function NextTriggerCountdown({ swingResult, orbRetest, direction }) {
 function DecisionStack({
   direction, isCall, tradeScore, gateCount, allGatesOpen,
   blocked, blockReason, timeStr, isEnriching,
-  rec, qty, currentPrice, atr, fibLevels, swingTargets,
+  rec, qty, currentPrice, atr, fibLevels, plan,
 }) {
   const noTrade = !direction || direction === 'NO TRADE'
   const score   = tradeScore?.score ?? null
@@ -2455,11 +2464,9 @@ function DecisionStack({
   const entry = currentPrice
   const stop = atr
     ? (isCall ? entry - atr * 1.5 : entry + atr * 1.5)
-    : (isCall ? (fibLevels?.support ?? fibLevels?.fib61) : (fibLevels?.resistance ?? fibLevels?.fib38)) ?? null
-  const t1 = swingTargets?.t1 ?? fibLevels?.r1 ?? null
-  const invalidation = isCall
-    ? (fibLevels?.support ?? fibLevels?.fib61)
-    : (fibLevels?.resistance ?? fibLevels?.fib38)
+    : fibStop(fibLevels, entry, isCall)
+  const t1 = plan?.target1?.val ?? null
+  const invalidation = fibStop(fibLevels, entry, isCall)
 
   return (
     <div className="tb-decision" style={{ borderColor: `${verdictColor}44` }}>
@@ -2751,17 +2758,21 @@ export default function TradeBrief({
   }, [direction, isCall, weeklyAlign, confluenceResult, swingResult, orbRetest])
 
   // Discipline Check inputs — reward:risk and crowd sentiment
+  const exitPlanData = useMemo(
+    () => computeExitPlan({ currentPrice, direction, atr, fibLevels, volumeProfile }),
+    [currentPrice, direction, atr, fibLevels, volumeProfile])
+
   const discRR = useMemo(() => {
     if (!currentPrice || !direction || direction === 'NO TRADE') return null
     const entry = currentPrice
     const stop = atr
       ? (isCall ? entry - atr * 1.5 : entry + atr * 1.5)
-      : (isCall ? (fibLevels?.support ?? fibLevels?.fib61) : (fibLevels?.resistance ?? fibLevels?.fib38)) ?? null
-    const t1 = swingTargets?.t1 ?? fibLevels?.r1 ?? null
+      : fibStop(fibLevels, entry, isCall)
+    const t1 = exitPlanData?.target1?.val ?? null
     if (stop == null || t1 == null) return null
     const risk = Math.abs(entry - stop), reward = Math.abs(t1 - entry)
     return risk > 0 ? +(reward / risk).toFixed(1) : null
-  }, [currentPrice, direction, isCall, atr, fibLevels, swingTargets])
+  }, [currentPrice, direction, isCall, atr, fibLevels, exitPlanData])
 
   const fearGreed = useMemo(() => {
     try { return computeFearGreed({ breadthData, ivData, cycleData }) } catch { return null }
@@ -2817,7 +2828,7 @@ export default function TradeBrief({
         currentPrice={currentPrice}
         atr={atr}
         fibLevels={fibLevels}
-        swingTargets={swingTargets}
+        plan={exitPlanData}
       />
 
       {/* ── The Discipline Check: great-investor principles applied ── */}
@@ -2833,7 +2844,7 @@ export default function TradeBrief({
         gateCount={gateCount}
         allGatesOpen={allGatesOpen}
         grade={setupGrade?.grade ?? null}
-        stopDefined={atr != null || fibLevels?.support != null || fibLevels?.resistance != null}
+        stopDefined={atr != null || fibStop(fibLevels, currentPrice, isCall) != null}
         qtyOk={qty > 0}
       />
 
@@ -3001,7 +3012,7 @@ export default function TradeBrief({
           direction={direction}
           currentPrice={currentPrice}
           fibLevels={fibLevels}
-          swingTargets={swingTargets}
+          plan={exitPlanData}
           atr={atr}
           qty={qty}
         />
