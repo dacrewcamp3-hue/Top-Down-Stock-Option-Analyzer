@@ -77,7 +77,7 @@ function Bar52({ pct }) {
 
 const AUTO_REFRESH_MS = 5 * 60 * 1000  // 5 minutes
 
-export default function WatchlistBoard({ watchlist, onLoadTicker }) {
+export default function WatchlistBoard({ watchlist, onLoadTicker, onScan }) {
   const [results,     setResults]     = useState([])
   const [scanning,    setScanning]    = useState(false)
   const [scannedAt,   setScannedAt]   = useState(null)
@@ -91,7 +91,10 @@ export default function WatchlistBoard({ watchlist, onLoadTicker }) {
   async function scanAll() {
     if (!watchlist.length || scanning) return
     setScanning(true)
-    const rows = await Promise.all(watchlist.map(w => fetchQuickSignal(w.ticker)))
+    // Refresh the top watchlist chips with the full 6-TF analysis in parallel
+    onScan?.()
+    // fetchQuickSignal returns null for illiquid tickers (< 500K avg volume) — drop them
+    const rows = (await Promise.all(watchlist.map(w => fetchQuickSignal(w.ticker)))).filter(Boolean)
 
     // Detect ORB upgrades since last scan
     const upgraded = {}
@@ -220,7 +223,7 @@ export default function WatchlistBoard({ watchlist, onLoadTicker }) {
             const nCall  = results.filter(r => r.signal === 'CALL').length
             const nPut   = results.filter(r => r.signal === 'PUT').length
             const nNone  = results.length - nCall - nPut
-            const nReady = results.filter(r => (r.readiness ?? 0) >= 70).length
+            const nReady = resultsWithReadiness.filter(r => r.readiness >= 70).length
             return (
               <div className="wlb-summary">
                 <span className="wlb-chip wlb-chip-call" data-tip="Tickers with a CALL signal">▲ {nCall} CALL</span>

@@ -51,6 +51,7 @@ import ErrorBoundary from './components/ErrorBoundary'
 import LivePriceTicker from './components/LivePriceTicker'
 import { SkeletonCard } from './components/LoadingSkeleton'
 import { calcTradeScore } from './utils/calcTradeScore'
+import { mapInBatches } from './utils/batch'
 import { analyzeCycle } from './utils/cycleAnalysis'
 import { getMarketSession } from './utils/marketHours'
 import { FAST_EMA } from './utils/fastEma'
@@ -731,6 +732,39 @@ export default function App() {
       }
     }
   }
+
+  // ── Refresh every watchlist chip with the full 6-timeframe confluence ────
+  // Same engine as handleFetch (fetchAllTimeframes → deriveConfluenceSignals →
+  // analyzeEntry), so a chip never shows a different verdict than loading the
+  // ticker would. Updates in place (no reordering); a failed fetch keeps the
+  // chip's previous signal. Small batches + a pause keep Yahoo from throttling.
+  const wlRefreshRef = useRef(false)
+  const [wlRefresh, setWlRefresh] = useState(null)   // null | { done, total }
+  const refreshWatchlistSignals = useCallback(async () => {
+    if (wlRefreshRef.current) return
+    const tickers = watchlist.map(w => w.ticker)
+    if (!tickers.length) return
+    wlRefreshRef.current = true
+    setWlRefresh({ done: 0, total: tickers.length })
+    const updates = {}
+    try {
+      await mapInBatches(tickers, async sym => {
+        try {
+          const tfDataMap = await fetchAllTimeframes(sym)
+          const { signal, confluence } = analyzeEntry(deriveConfluenceSignals(tfDataMap, TIMEFRAMES), TIMEFRAMES)
+          updates[sym] = { signal, score: Math.round(50 + confluence * 50) }
+        } catch { /* keep the chip's last known signal */ }
+      }, { size: 2, delayMs: 400, onBatch: (_r, done, total) => setWlRefresh({ done, total }) })
+    } finally {
+      setWatchlist(prev => {
+        const updated = prev.map(w => updates[w.ticker] ? { ...w, ...updates[w.ticker] } : w)
+        try { localStorage.setItem('wl', JSON.stringify(updated)) } catch {}
+        return updated
+      })
+      wlRefreshRef.current = false
+      setWlRefresh(null)
+    }
+  }, [watchlist])
 
   function removeFromWatchlist(t) {
     setWatchlist(prev => {
@@ -1524,6 +1558,16 @@ export default function App() {
             <span className="wl-empty-hint">Load a ticker then press + to add it</span>
           )}
         </div>
+        {watchlist.length > 0 && (
+          <button
+            className={`wl-refresh-btn${wlRefresh ? ' wl-refreshing' : ''}`}
+            onClick={refreshWatchlistSignals}
+            disabled={!!wlRefresh}
+            data-tip="Re-check every watchlist ticker with the full 6-timeframe confluence (same as loading it) and update the chips. Also runs when you press Scan All on the Watchlist board."
+          >
+            {wlRefresh ? `↻ ${wlRefresh.done}/${wlRefresh.total}` : '↻ Refresh'}
+          </button>
+        )}
       </div>
 
       {fetchError && (
@@ -1795,7 +1839,7 @@ export default function App() {
           )}
 
           {analyzeView === 'watchlist' && (
-            <WatchlistBoard watchlist={watchlist} onLoadTicker={handleLoadTicker} />
+            <WatchlistBoard watchlist={watchlist} onLoadTicker={handleLoadTicker} onScan={refreshWatchlistSignals} />
           )}
 
           {analyzeView === 'market' && (

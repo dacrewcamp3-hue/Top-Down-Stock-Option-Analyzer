@@ -605,6 +605,31 @@ body {
   background: #0d1e35;
 }
 
+.wl-refresh-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 4px 9px;
+  background: #0a1828;
+  border: 1px solid #2a4060;
+  border-radius: 6px;
+  color: #4a7a9a;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+.wl-refresh-btn:hover:not(:disabled) {
+  border-color: #3b82f6;
+  color: var(--clr-info);
+  background: #0d1e35;
+}
+.wl-refresh-btn.wl-refreshing {
+  cursor: default;
+  color: var(--clr-info);
+  border-color: #1e3a5f;
+}
+
 .wl-empty-hint {
   font-size: 10px;
   color: #2a3d59;
