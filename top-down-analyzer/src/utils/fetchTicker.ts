@@ -4,6 +4,7 @@
 
 import type { BarData, AllTimeframes, VixData } from '../types'
 import { attachEmaWarmup } from './emaWarmup'
+import { mergeSameWeekBars } from './weeklyBars'
 
 const CHART_BASE    = '/yf-api/v8/finance/chart'
 const OPTIONS_BASE  = '/yf-api/v7/finance/options'
@@ -78,7 +79,7 @@ async function fetchYFChart(ticker, interval, range, prePost = false) {
 
   if (valid.length === 0) throw new Error(`No valid price bars returned for "${ticker}"`)
 
-  return {
+  const bars = {
     timestamps: valid.map(b => b.ts),
     opens:      valid.map(b => b.open),
     highs:      valid.map(b => b.high),
@@ -88,6 +89,8 @@ async function fetchYFChart(ticker, interval, range, prePost = false) {
     // Official previous close from Yahoo Finance quote meta — more accurate than derives-from-bar
     prevClose:  result.meta?.regularMarketPreviousClose ?? result.meta?.chartPreviousClose ?? null,
   }
+  // Weekly feed can tack the live quote on as an extra bar inside the current week — fold it back in
+  return interval === '1wk' ? mergeSameWeekBars(bars) : bars
 }
 
 // Filter bars to NYSE regular session: 9:30 AM – 4:00 PM ET.

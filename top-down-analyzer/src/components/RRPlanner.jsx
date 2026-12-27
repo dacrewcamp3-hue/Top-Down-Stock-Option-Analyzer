@@ -79,31 +79,30 @@ export default function RRPlanner({ ticker, currentPrice, suggestions }) {
   }, [entry, stop, target1, target2, acctSize, riskPct, mode, premium, delta])
 
   const inputStyle = {
-    background: '#060d18', border: '1px solid #0e1e30', borderRadius: 4,
-    color: '#e2e8f0', fontSize: 12, padding: '5px 8px', width: '100%',
-    boxSizing: 'border-box', fontFamily: 'inherit',
+    background: 'rgba(15, 23, 48, 0.6)', border: '1px solid #222d52', borderRadius: 6,
+    color: '#e6eefb', fontSize: 13, fontWeight: 600, padding: '7px 10px', width: '100%',
+    boxSizing: 'border-box', fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums',
   }
-  const labelStyle = { fontSize: 9, color: '#2a4060', fontWeight: 700, marginBottom: 3, display: 'block' }
-  const tile = { padding: '6px 12px', borderRadius: 6, background: '#060d18', border: '1px solid #0e1820' }
-  const tileLbl = { fontSize: 8, color: '#2a4060', fontWeight: 700 }
+  const labelStyle = { fontSize: 9, color: '#8b9bbd', fontWeight: 800, letterSpacing: '0.6px', marginBottom: 4, display: 'block' }
+  const tile = { padding: '9px 14px', borderRadius: 7, background: 'rgba(15, 23, 48, 0.55)', border: '1px solid #1a2546' }
+  const tileLbl = { fontSize: 8.5, color: '#6b7ca0', fontWeight: 800, letterSpacing: '0.6px', marginBottom: 3 }
 
   const isOptions = mode === 'options'
 
   return (
-    <div style={{ background: '#030810', borderTop: '1px solid #0a1820', padding: '12px 16px' }}>
+    <div className="bc-card rr-card">
       {/* Header: title + mode toggle + auto-fill */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
-        <div style={{ fontSize: 9, color: '#2a4060', fontWeight: 800, letterSpacing: '0.5px' }}>
-          R:R TRADE PLANNER {ticker ? `· ${ticker}` : ''}
-        </div>
-        <div style={{ display: 'flex', gap: 2, background: '#060d18', border: '1px solid #0e1e30', borderRadius: 5, padding: 2 }}>
+        <span className="bc-title">R:R Trade Planner</span>
+        {ticker && <span className="bc-sub">{ticker}</span>}
+        <div style={{ display: 'flex', gap: 2, background: 'rgba(15, 23, 48, 0.6)', border: '1px solid #222d52', borderRadius: 6, padding: 2 }}>
           {['stock', 'options'].map(m => (
             <button key={m} onClick={() => setMode(m)}
               style={{
                 fontSize: 10, fontWeight: 800, letterSpacing: 0.4, padding: '3px 10px',
                 borderRadius: 4, border: 'none', cursor: 'pointer', textTransform: 'uppercase',
-                background: mode === m ? '#13263f' : 'transparent',
-                color: mode === m ? '#8ab4e0' : '#3a5878',
+                background: mode === m ? 'rgba(99, 102, 241, 0.25)' : 'transparent',
+                color: mode === m ? '#c7d2fe' : '#6b7ca0',
               }}>
               {m}
             </button>
@@ -114,20 +113,20 @@ export default function RRPlanner({ ticker, currentPrice, suggestions }) {
             title={suggestions.source ? `Fills entry, stop, and targets from: ${suggestions.source}` : 'Fill from the chart'}
             style={{
               fontSize: 10, fontWeight: 700, letterSpacing: 0.3, padding: '4px 10px',
-              borderRadius: 4, border: '1px solid #1e3a5f', cursor: 'pointer',
-              background: '#0a1828', color: '#60a5fa',
+              borderRadius: 6, border: '1px solid rgba(96, 165, 250, 0.45)', cursor: 'pointer',
+              background: 'rgba(96, 165, 250, 0.1)', color: '#93c5fd',
             }}>
             ⤵ Auto-fill from chart
           </button>
         )}
         {suggestions?.source && (
-          <span style={{ fontSize: 9, color: '#2a4060', fontStyle: 'italic' }}>{suggestions.source}</span>
+          <span style={{ fontSize: 10, color: '#6b7ca0', fontStyle: 'italic' }}>{suggestions.source}</span>
         )}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: isOptions ? 'repeat(4, 1fr) repeat(4, 0.7fr)' : 'repeat(4, 1fr) repeat(2, 0.7fr)', gap: 8, marginBottom: 12 }}>
         <div>
-          <label style={labelStyle}>ENTRY $ <span style={{ color: '#1a3050' }}>(underlying)</span></label>
+          <label style={labelStyle}>ENTRY $ <span style={{ color: '#4d5d80' }}>(underlying)</span></label>
           <input type="number" step="0.01" value={entry}
             onChange={e => setEntry(e.target.value)}
             placeholder={currentPrice?.toFixed(2) ?? '0.00'}
@@ -138,17 +137,17 @@ export default function RRPlanner({ ticker, currentPrice, suggestions }) {
           <input type="number" step="0.01" value={stop}
             onChange={e => setStop(e.target.value)}
             placeholder="Required"
-            style={{ ...inputStyle, borderColor: stop ? '#0e1e30' : '#3d1a1a' }} />
+            style={{ ...inputStyle, borderColor: stop ? '#222d52' : '#5b2330' }} />
         </div>
         <div>
           <label style={labelStyle}>TARGET 1 $</label>
           <input type="number" step="0.01" value={target1}
             onChange={e => setTarget1(e.target.value)}
             placeholder="Required"
-            style={{ ...inputStyle, borderColor: target1 ? '#0e1e30' : '#3d1a1a' }} />
+            style={{ ...inputStyle, borderColor: target1 ? '#222d52' : '#5b2330' }} />
         </div>
         <div>
-          <label style={labelStyle}>TARGET 2 $ <span style={{ color: '#1a3050' }}>(opt)</span></label>
+          <label style={labelStyle}>TARGET 2 $ <span style={{ color: '#4d5d80' }}>(opt)</span></label>
           <input type="number" step="0.01" value={target2}
             onChange={e => setTarget2(e.target.value)}
             placeholder="Optional"
@@ -160,12 +159,12 @@ export default function RRPlanner({ ticker, currentPrice, suggestions }) {
             <input type="number" step="0.01" value={premium}
               onChange={e => setPremium(e.target.value)}
               placeholder="Required"
-              style={{ ...inputStyle, borderColor: premium ? '#0e1e30' : '#3d1a1a' }} />
+              style={{ ...inputStyle, borderColor: premium ? '#222d52' : '#5b2330' }} />
           </div>
         )}
         {isOptions && (
           <div>
-            <label style={labelStyle}>DELTA <span style={{ color: '#1a3050' }}>(opt)</span></label>
+            <label style={labelStyle}>DELTA <span style={{ color: '#4d5d80' }}>(opt)</span></label>
             <input type="number" step="0.01" min="0" max="1" value={delta}
               onChange={e => setDelta(e.target.value)}
               placeholder="0.50"
@@ -235,7 +234,7 @@ export default function RRPlanner({ ticker, currentPrice, suggestions }) {
             <div style={tile}>
               <div style={tileLbl}>SHARES</div>
               <div style={{ fontSize: 14, color: '#e2e8f0', fontWeight: 800 }}>{calc.shares.toLocaleString()}</div>
-              <div style={{ fontSize: 9, color: '#4a6a8a' }}>
+              <div style={{ fontSize: 9, color: '#8b9bbd' }}>
                 ${calc.positionValue.toLocaleString(undefined, { maximumFractionDigits: 0 })} position
               </div>
             </div>
@@ -246,7 +245,7 @@ export default function RRPlanner({ ticker, currentPrice, suggestions }) {
             <div style={tile}>
               <div style={tileLbl}>CONTRACTS</div>
               <div style={{ fontSize: 14, color: '#e2e8f0', fontWeight: 800 }}>{calc.contracts.toLocaleString()}</div>
-              <div style={{ fontSize: 9, color: '#4a6a8a' }}>
+              <div style={{ fontSize: 9, color: '#8b9bbd' }}>
                 ${calc.premiumOutlay.toLocaleString(undefined, { maximumFractionDigits: 0 })} premium
               </div>
             </div>
@@ -259,7 +258,7 @@ export default function RRPlanner({ ticker, currentPrice, suggestions }) {
               <div style={{ fontSize: 14, color: '#ef4444', fontWeight: 800 }}>
                 −${calc.maxLoss.toLocaleString(undefined, { maximumFractionDigits: 0 })}
               </div>
-              <div style={{ fontSize: 9, color: '#4a6a8a' }}>
+              <div style={{ fontSize: 9, color: '#8b9bbd' }}>
                 {isOptions ? 'full premium' : `${riskPct}% of account`}
               </div>
             </div>
@@ -282,7 +281,7 @@ export default function RRPlanner({ ticker, currentPrice, suggestions }) {
               <div style={{ fontSize: 14, color: '#10b981', fontWeight: 800 }}>
                 ≈ +${calc.estGain1.toLocaleString(undefined, { maximumFractionDigits: 0 })}
               </div>
-              <div style={{ fontSize: 9, color: '#4a6a8a' }}>at Δ {calc.delta}</div>
+              <div style={{ fontSize: 9, color: '#8b9bbd' }}>at Δ {calc.delta}</div>
             </div>
           )}
 
@@ -296,7 +295,7 @@ export default function RRPlanner({ ticker, currentPrice, suggestions }) {
         </div>
 
         {isOptions && !calc.needPremium && (
-          <div style={{ fontSize: 10, color: '#4a6a8a', marginTop: 10, lineHeight: 1.5 }}>
+          <div style={{ fontSize: 10, color: '#8b9bbd', marginTop: 10, lineHeight: 1.5 }}>
             Contracts are sized so the full premium paid equals your {riskPct}% account risk — the max loss on a long option.
             The R:R above is on the <strong>underlying</strong>; option P/L is nonlinear, so the gain estimate
             {calc.estGain1 != null ? ' uses delta as a first-order approximation and understates convexity.' : ' needs a delta to compute (optional field above).'}
@@ -304,7 +303,7 @@ export default function RRPlanner({ ticker, currentPrice, suggestions }) {
         )}
         </>
       ) : (
-        <div style={{ fontSize: 10, color: '#1a3050', fontStyle: 'italic' }}>
+        <div style={{ fontSize: 11, color: '#8b9bbd', fontStyle: 'italic' }}>
           Enter entry, stop, and target to calculate position size and R:R ratio.
           A minimum 2:1 R:R is required for a quality trade setup.
         </div>

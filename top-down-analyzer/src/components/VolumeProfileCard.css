@@ -233,3 +233,47 @@
   .vpc-chart-col { border-right: none; border-bottom: 1px solid #0e1a2b; }
   .vpc-bars-wrap svg { height: 100px; }
 }
+
+
+/* ═══ Facelift — card shell from .bc-card (App.css) ═══ */
+.vpc-root.bc-card { padding: 0; overflow: hidden; }
+.vpc-header { padding: 12px 16px 10px; border-bottom: 1px solid #141d38; }
+.vpc-position-tag {
+  font-size: 10px;
+  font-weight: 800;
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.45);
+  border-radius: 5px;
+  padding: 3px 9px;
+}
+.vpc-body { grid-template-columns: 150px 1fr; border-bottom: 1px solid #141d38; }
+.vpc-chart-col { border-right: 1px solid #141d38; padding: 12px 10px; }
+.vpc-bars-labels { font-size: 8px; color: #6b7ca0; }
+.vpc-bars-poc { color: #fbbf24; }
+.vpc-leg-item { font-size: 8.5px; color: #8b9bbd; }
+.vpc-info-col { padding: 12px 16px; gap: 12px; }
+.vpc-level-row { padding: 7px 10px; border-radius: 6px; gap: 10px; }
+.vpc-level-vah { background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.3); border-left: 3px solid #10b981; }
+.vpc-level-poc { background: rgba(250,204,21,0.08); border: 1px solid rgba(250,204,21,0.32); border-left: 3px solid #facc15; box-shadow: 0 0 12px rgba(250,204,21,0.08); }
+.vpc-level-low { background: rgba(239,68,68,0.08);  border: 1px solid rgba(239,68,68,0.3);  border-left: 3px solid #ef4444; }
+.vpc-level-low .vpc-level-dist { color: var(--clr-bear); }
+/* the price value shares the old VAL-row class name — strip the row styling from it */
+.vpc-level-row .vpc-level-val { background: none; border: none; padding: 0; border-radius: 0; }
+.vpc-level-lbl { font-size: 9.5px; color: #a3b1cc; width: 32px; }
+.vpc-level-val { font-size: 14px; color: #e6eefb; }
+.vpc-level-dist { font-size: 11px; }
+.vpc-levels-note { color: #9fb0cc; font-size: 11px; }
+.vpc-fast-title { color: #a5b4fc; font-size: 9.5px; }
+.vpc-zone { border-radius: 7px; padding: 9px 12px; }
+.vpc-zone-range { color: #e6eefb; }
+.vpc-zone-gap { color: #8b9bbd; background: rgba(15,23,48,0.6); }
+.vpc-zone-note { color: #9fb0cc; }
+.vpc-no-zones { color: #8b9bbd; }
+.vpc-explain { color: #8b9bbd; font-size: 11px; padding: 10px 16px; }
+.vpc-explain strong { color: #c7d2fe; }
+/* keep the mini chart's price labels inside their own column */
+.vpc-body { grid-template-columns: 190px 1fr; }
+.vpc-bars-wrap svg { flex: 1 1 auto; width: auto !important; min-width: 0; }
+.vpc-bars-labels { flex-shrink: 0; }
+@media (max-width: 600px) { .vpc-body { grid-template-columns: 1fr; } }

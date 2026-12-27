@@ -783,7 +783,9 @@ export const EDU_LESSONS = [
     ],
     system: [
       'The Charts tab draws a volume profile with POC, built from real OHLC over a lookback matched to each timeframe (W 26 bars, D 63, 4H 60, 1H 120, 15M/5M 150 bars).',
+      'In the profile column: the shaded band is the value area (70% of volume), the gold glowing bar is the POC, cyan bars are high-volume shelves, and the dim grey bars are outside the value area. POC, VAH and VAL carry price labels; when the strongest buying or selling row is the POC itself the label reads POC+BUY or POC+SELL. Hover any bar for its volume.',
       'The Exit Plan falls back to VAH/VAL as a target when no Fibonacci level is ahead of price.',
+      'The HEAT ribbon right next to the profile uses the same price rows. Hot (red to orange to yellow to white) means buyers won the bars at that price; cold (indigo to blue to cyan to white) means sellers did. White-hot or icy-white only shows where a strong imbalance happened on heavy volume; thin rows stay dim. The white notch marks the live price, with a BUY / SELL / EVEN chip for the row price is in now. BUYERS and SELLERS callouts mark the strongest buying and selling prices when they are on screen. It is an estimate from where each bar closed in its range, not tick-by-tick order flow. Hover the ribbon for a row\'s buy/sell split.',
     ],
     avoid: [
       'Using a profile from a different timeframe than the one you are trading without realizing it.',

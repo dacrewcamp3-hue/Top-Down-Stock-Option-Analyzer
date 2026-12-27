@@ -1978,20 +1978,23 @@ export default function App() {
                   compareCloses={compareAligned}
                   compareLabel={compareSymbol}
                 />
-                <PriceVolumePanel
-                  closes={chartBars?.closes}
-                  volumes={chartBars?.volumes}
-                  chartTf={chartTf}
-                />
-                <CyclePanel cycle={cycleData} ticker={ticker} />
-                <VolumeProfileCard volumeProfile={volumeProfile} />
-                {liveLoaded && chartBars && (
-                  <RRPlanner
-                    ticker={ticker}
-                    currentPrice={chartBars?.closes?.[chartBars.closes.length - 1] ?? null}
-                    suggestions={rrSuggestions}
+                {/* Below-chart deck — one consistent card style for every panel under the chart */}
+                <div className="below-chart">
+                  <PriceVolumePanel
+                    closes={chartBars?.closes}
+                    volumes={chartBars?.volumes}
+                    chartTf={chartTf}
                   />
-                )}
+                  <CyclePanel cycle={cycleData} ticker={ticker} />
+                  <VolumeProfileCard volumeProfile={volumeProfile} />
+                  {liveLoaded && chartBars && (
+                    <RRPlanner
+                      ticker={ticker}
+                      currentPrice={chartBars?.closes?.[chartBars.closes.length - 1] ?? null}
+                      suggestions={rrSuggestions}
+                    />
+                  )}
+                </div>
               </>
             )
           })()}

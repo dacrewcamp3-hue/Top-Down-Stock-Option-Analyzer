@@ -503,3 +503,116 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+
+/* ═══ Facelift — card shell from .bc-card (App.css); later rules override the originals above ═══ */
+.cp-root { max-width: none; margin: 0; padding: 14px 16px; gap: 12px; }
+.cp-head { margin-bottom: 0; align-items: center; }
+.cp-phase-badge {
+  padding: 5px 14px;
+  border-radius: 6px;
+  font-size: 11px;
+  letter-spacing: 1.4px;
+  border: 1px solid color-mix(in srgb, var(--c) 55%, transparent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--c) 25%, transparent);
+}
+
+.cp-action-bar {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--c) 14%, transparent), color-mix(in srgb, var(--c) 2%, transparent) 70%);
+  border: 1px solid color-mix(in srgb, var(--c) 40%, transparent);
+  border-left: 3px solid var(--c);
+  border-radius: 8px;
+}
+.cp-action-label { color: var(--c); }
+.cp-action-weeks { color: #a3b1cc; }
+.cp-len-src { color: #6b7ca0; }
+
+.cp-confidence, .cp-volconfirm {
+  background: rgba(15, 23, 48, 0.45);
+  border-radius: 7px;
+}
+.cp-conf-reason { color: #b6c3dc; }
+
+/* Timeline — dark tinted segments with a coloured top rule; the active phase glows */
+.cp-timeline-track { height: 54px; gap: 3px; }
+.cp-seg {
+  background: color-mix(in srgb, var(--c) 10%, #050816);
+  border-top: 2px solid color-mix(in srgb, var(--c) 55%, transparent);
+  border-radius: 4px;
+}
+.cp-seg:first-child, .cp-seg:last-child { border-radius: 4px; }
+.cp-seg-active {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c) 42%, #050816), color-mix(in srgb, var(--c) 18%, #050816));
+  border-top-color: var(--c);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--c) 35%, transparent);
+}
+.cp-seg-price { color: rgba(226, 232, 240, 0.55); font-variant-numeric: tabular-nums; }
+.cp-seg-label { color: color-mix(in srgb, var(--c) 60%, #64748b); }
+.cp-seg-active .cp-seg-price { color: #ffffff; }
+.cp-seg-active .cp-seg-label { color: #ffffff; }
+.cp-dot-inner { width: 12px; height: 12px; box-shadow: 0 0 0 3px rgba(255,255,255,0.18), 0 0 14px rgba(255,255,255,0.6); }
+.cp-dot-label {
+  margin-top: 58px;
+  background: #0f172a;
+  border: 1px solid #334155;
+  font-variant-numeric: tabular-nums;
+}
+.cp-timeline-axis span { color: #6b7ca0; }
+
+/* Stats — same tile look as the rest of the deck */
+.cp-stat {
+  background: rgba(15, 23, 48, 0.55);
+  border: 1px solid #1a2546;
+  border-radius: 7px;
+  padding: 10px 12px;
+}
+.cp-stat-label { font-size: 9px; color: #6b7ca0; }
+.cp-stat-val { font-size: 17px; color: #e2e8f0; font-variant-numeric: tabular-nums; }
+.cp-stat-sub { color: #6b7ca0; }
+.cp-neutral { color: #e2e8f0; }
+
+/* Guidance */
+.cp-guidance {
+  background: color-mix(in srgb, var(--c) 6%, #050816);
+  border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
+  border-left: 3px solid var(--c);
+  border-radius: 8px;
+}
+.cp-guidance-eyebrow { color: var(--c); }
+.cp-guidance-body { color: #c3d0e6; line-height: 1.7; }
+
+/* Phase cards */
+.cp-phases-title { color: #a5b4fc; font-size: 10.5px; }
+.cp-phase-card {
+  background: rgba(15, 23, 48, 0.4);
+  border: 1px solid #1a2546;
+  border-top: 2px solid color-mix(in srgb, var(--c) 45%, transparent);
+}
+.cp-phase-card-active {
+  background: color-mix(in srgb, var(--c) 10%, #050816);
+  border-color: color-mix(in srgb, var(--c) 60%, transparent);
+  border-top-color: var(--c);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--c) 18%, transparent);
+}
+.cp-phase-card-name { color: #d5e0f2; }
+.cp-phase-card-active .cp-phase-card-name { color: var(--c); }
+.cp-phase-now {
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #050816;
+  background: var(--c);
+}
+.cp-phase-card-weeks { color: #6b7ca0; }
+.cp-phase-card-desc { color: #9fb0cc; }
+
+.cp-rule {
+  background: rgba(96, 165, 250, 0.06);
+  border: 1px solid rgba(96, 165, 250, 0.3);
+  border-left: 3px solid var(--clr-info);
+  border-radius: 8px;
+}
+.cp-rule-text { color: #b6c3dc; }
+.cp-empty { max-width: none; margin: 0; background: #02030a; border-color: #161c38; }

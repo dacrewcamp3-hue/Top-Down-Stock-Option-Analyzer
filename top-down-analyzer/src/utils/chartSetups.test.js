@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { swingIndices, chartPullback, findConfluenceSpots, activeFvgs } from './chartSetups'
+import { swingIndices, chartPullback, findConfluenceSpots, activeFvgs, pressureHeat, heatHighlights } from './chartSetups'
+import { calcVolumeProfile } from './indicators'
 
 // Rally 100 → 200 over 60 bars, then pull back to `endPx` over 20 bars
 function rallyThenPullback(endPx) {
@@ -105,5 +106,70 @@ describe('activeFvgs', () => {
     const out = activeFvgs([g(1, 'bull'), g(2, 'bull'), g(3, 'bull', 5), g(4, 'bull'), g(5, 'bull'),
       g(6, 'bear'), g(7, 'bull', null, 500, 499)], 90, 110)
     expect(out.map(x => x.startI)).toEqual([2, 4, 5, 6])
+  })
+})
+
+describe('pressureHeat', () => {
+  const rows = [0, 1, 2, 3].map(k => ({ priceLo: 100 + k * 10, priceHi: 110 + k * 10 }))   // 100–140
+
+  it('close at the high = all buying, at the low = all selling', () => {
+    const up = pressureHeat({ highs: [110], lows: [100], closes: [110], volumes: [1000], rows })
+    expect(up[0].buy).toBeCloseTo(1000); expect(up[0].sell).toBeCloseTo(0); expect(up[0].delta).toBeCloseTo(1)
+    const dn = pressureHeat({ highs: [110], lows: [100], closes: [100], volumes: [1000], rows })
+    expect(dn[0].delta).toBeCloseTo(-1)
+  })
+
+  it('splits by close location and spreads across covered rows by overlap', () => {
+    // Bar 105–125 closing at 120 → 75% buying; rows: 100–110 gets 25%, 110–120 50%, 120–130 25%
+    const h = pressureHeat({ highs: [125], lows: [105], closes: [120], volumes: [800], rows })
+    expect(h[0].total).toBeCloseTo(200); expect(h[1].total).toBeCloseTo(400); expect(h[2].total).toBeCloseTo(200)
+    expect(h[3].total).toBe(0)
+    expect(h[1].buy).toBeCloseTo(300); expect(h[1].delta).toBeCloseTo(0.5)
+    expect(h[1].share).toBeCloseTo(1); expect(h[0].share).toBeCloseTo(0.5)
+  })
+
+  it('only uses the last `lookback` bars and ignores zero volume', () => {
+    const h = pressureHeat({ highs: [110, 110, 110], lows: [100, 100, 100], closes: [100, 110, 110],
+      volumes: [5000, 0, 100], rows, lookback: 2 })
+    expect(h[0].total).toBeCloseTo(100); expect(h[0].delta).toBeCloseTo(1)
+  })
+
+  it('row totals match the volume profile row for row', () => {
+    const highs = [], lows = [], closes = [], volumes = []
+    for (let i = 0; i < 80; i++) {
+      const mid = 100 + Math.sin(i / 6) * 8 + i * 0.1
+      highs.push(mid + 1.5); lows.push(mid - 1.2); closes.push(mid + Math.cos(i) * 0.9); volumes.push(1000 + (i % 7) * 150)
+    }
+    const vp = calcVolumeProfile(highs, lows, closes, volumes, { lookback: 60 })
+    const h = pressureHeat({ highs, lows, closes, volumes, rows: vp.profile, lookback: vp.lookback })
+    h.forEach((r, i) => expect(r.total).toBeCloseTo(vp.profile[i].vol, 6))
+  })
+
+  it('returns [] without rows', () => {
+    expect(pressureHeat({ highs: [1], lows: [1], closes: [1], volumes: [1], rows: [] })).toEqual([])
+  })
+})
+
+describe('heatHighlights', () => {
+  const row = (lo, delta, share, total = 100) => ({ priceLo: lo, priceHi: lo + 10, delta, share, total })
+
+  it('picks the strongest buying and selling rows weighted by volume', () => {
+    const rows = [row(100, 0.9, 0.3), row(110, 0.5, 1), row(120, -0.4, 0.8), row(130, -0.95, 0.26)]
+    const h = heatHighlights(rows)
+    expect(h.buyers.price).toBe(115)     // 0.5×1.0 beats 0.9×0.3
+    expect(h.sellers.price).toBe(125)    // 0.4×0.8 beats 0.95×0.26
+  })
+
+  it('ignores thin rows and weak imbalances', () => {
+    const h = heatHighlights([row(100, 0.9, 0.1), row(110, 0.15, 1), row(120, -0.1, 1)])
+    expect(h.buyers).toBeNull(); expect(h.sellers).toBeNull()
+  })
+
+  it('reports the state of the row at the current price', () => {
+    const rows = [row(100, 0.5, 1), row(110, -0.3, 1), row(120, 0.05, 1)]
+    expect(heatHighlights(rows, 105).atPrice.state).toBe('buy')
+    expect(heatHighlights(rows, 115).atPrice.state).toBe('sell')
+    expect(heatHighlights(rows, 125).atPrice.state).toBe('even')
+    expect(heatHighlights(rows, 200).atPrice).toBeNull()
   })
 })

@@ -39,15 +39,21 @@ function ProfileBars({ profile, poc, vah, val, currentPrice }) {
   return (
     <div className="vpc-bars-wrap">
       <svg width="100%" height={chartH} style={{ display: 'block', overflow: 'visible' }}>
+        {/* Same palette as the chart's profile column */}
+        <defs>
+          <linearGradient id="vpc-g-va" x1="0" x2="1" y1="0" y2="0"><stop offset="0%" stopColor="#4f46e5" stopOpacity="0.55" /><stop offset="100%" stopColor="#38bdf8" stopOpacity="0.95" /></linearGradient>
+          <linearGradient id="vpc-g-out" x1="0" x2="1" y1="0" y2="0"><stop offset="0%" stopColor="#1e293b" stopOpacity="0.6" /><stop offset="100%" stopColor="#475569" stopOpacity="0.8" /></linearGradient>
+          <linearGradient id="vpc-g-hvn" x1="0" x2="1" y1="0" y2="0"><stop offset="0%" stopColor="#0891b2" stopOpacity="0.7" /><stop offset="100%" stopColor="#67e8f9" /></linearGradient>
+          <linearGradient id="vpc-g-poc" x1="0" x2="1" y1="0" y2="0"><stop offset="0%" stopColor="#d97706" /><stop offset="100%" stopColor="#fde047" /></linearGradient>
+        </defs>
         {profile.map((bin, i) => {
           const y   = chartH - (i + 1) * barH
           const w   = bin.pct   // 0–1
-          let fill = bin.isPOC ? '#facc15'
-                   : bin.isHVN ? '#0e7490'
-                   : bin.isLVN ? '#1a0808'
-                   : bin.inVA  ? '#1e4060'
-                   : '#0e2030'
-          const opacity = bin.isLVN ? 0.7 : 1
+          const fill = bin.isPOC ? 'url(#vpc-g-poc)'
+                     : bin.isHVN ? 'url(#vpc-g-hvn)'
+                     : bin.inVA  ? 'url(#vpc-g-va)'
+                     : 'url(#vpc-g-out)'
+          const opacity = bin.isLVN ? 0.45 : 1
 
           return (
             <rect
@@ -83,7 +89,7 @@ function ProfileBars({ profile, poc, vah, val, currentPrice }) {
           const pMax = profile[profile.length - 1].priceHi
           const cpPct = (currentPrice - pMin) / (pMax - pMin)
           const y     = chartH - cpPct * chartH
-          return <line x1="0" y1={y} x2="90%" y2={y} stroke="#60a5fa" strokeWidth="1.2" opacity="0.9" />
+          return <line x1="0" y1={y} x2="90%" y2={y} stroke="#ffffff" strokeWidth="1.1" strokeDasharray="3,2" opacity="0.85" />
         })()}
       </svg>
 
@@ -111,11 +117,11 @@ export default function VolumeProfileCard({ volumeProfile }) {
   const nearDown = lvnsBelow[0]
 
   return (
-    <div className="vpc-root">
+    <div className="vpc-root bc-card">
       <div className="vpc-header">
         <div className="vpc-header-left">
-          <span className="vpc-title">VOLUME PROFILE</span>
-          <span className="vpc-sub">{lookback}-bar range · fast-move zones</span>
+          <span className="bc-title">Volume Profile</span>
+          <span className="bc-sub">{lookback}-bar range · fast-move zones</span>
         </div>
         <div className="vpc-header-right">
           <span className="vpc-position-tag">
@@ -136,9 +142,10 @@ export default function VolumeProfileCard({ volumeProfile }) {
           />
           <div className="vpc-legend">
             <span className="vpc-leg-item"><span className="vpc-leg-dot" style={{ background: '#facc15' }} />POC</span>
-            <span className="vpc-leg-item"><span className="vpc-leg-dot" style={{ background: '#0e7490' }} />HVN</span>
-            <span className="vpc-leg-item"><span className="vpc-leg-dot" style={{ background: '#1a0808' }} />LVN</span>
-            <span className="vpc-leg-item"><span className="vpc-leg-dot" style={{ background: '#60a5fa' }} />Now</span>
+            <span className="vpc-leg-item"><span className="vpc-leg-dot" style={{ background: '#22d3ee' }} />HVN</span>
+            <span className="vpc-leg-item"><span className="vpc-leg-dot" style={{ background: '#6366f1' }} />Value area</span>
+            <span className="vpc-leg-item"><span className="vpc-leg-dot" style={{ background: '#334155' }} />LVN</span>
+            <span className="vpc-leg-item"><span className="vpc-leg-dot" style={{ background: '#ffffff' }} />Now</span>
           </div>
         </div>
 
@@ -156,7 +163,7 @@ export default function VolumeProfileCard({ volumeProfile }) {
               <span className="vpc-level-val">${fmtPx(poc)}</span>
               <span className="vpc-level-dist">{pocDist > 0 ? '+' : ''}{pocDist}%</span>
             </div>
-            <div className="vpc-level-row vpc-level-val">
+            <div className="vpc-level-row vpc-level-low">
               <span className="vpc-level-lbl">VAL</span>
               <span className="vpc-level-val">${fmtPx(val)}</span>
               <span className="vpc-level-dist">{pct(val, currentPrice) > 0 ? '+' : ''}{pct(val, currentPrice)}%</span>

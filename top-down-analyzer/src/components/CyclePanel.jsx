@@ -37,10 +37,7 @@ function CycleTimeline({ phasePct, phase, cycleLow, peakClose, currentClose, cur
           <div
             key={s.id}
             className={`cp-seg${s.id === phase ? ' cp-seg-active' : ''}`}
-            style={{
-              width: `${s.widthPct}%`,
-              background: s.id === phase ? s.activeColor : s.color,
-            }}
+            style={{ width: `${s.widthPct}%`, '--c': s.activeColor }}
           >
             {segPrices[s.id] != null && (
               <span className="cp-seg-price">{fmt(segPrices[s.id])}</span>
@@ -115,20 +112,18 @@ export default function CyclePanel({ cycle, ticker }) {
   const volTag   = volConfirm === 'confirms' ? 'VOLUME CONFIRMS' : volConfirm === 'diverges' ? 'VOLUME DIVERGES' : 'VOLUME MIXED'
 
   return (
-    <div className="cp-root">
+    <div className="cp-root bc-card">
       {/* ── Header ── */}
-      <div className="cp-header">
-        <div className="cp-header-left">
-          <span className="cp-ticker">{ticker}</span>
-          <span className="cp-subtitle">Intermediate Cycle — 3 to 6 Month Window</span>
-        </div>
-        <div className="cp-phase-badge" style={{ background: phaseBadge, color: phaseColor }}>
+      <div className="bc-head cp-head">
+        <span className="bc-title">Intermediate Cycle</span>
+        <span className="bc-sub">{ticker} · 3 to 6 month window · weekly bars</span>
+        <span className="cp-phase-badge bc-head-right" style={{ '--c': phaseColor, background: phaseBadge, color: phaseColor }}>
           {phase}
-        </div>
+        </span>
       </div>
 
       {/* ── Phase action bar ── */}
-      <div className="cp-action-bar" style={{ borderColor: phaseColor }}>
+      <div className="cp-action-bar" style={{ '--c': phaseColor }}>
         <span className="cp-action-label" style={{ color: phaseColor }}>{phaseAction}</span>
         <span className="cp-action-weeks" data-tip={cycleLenTip}>
           Week {weeksIntoCycle} of ~{cycleLen}
@@ -252,7 +247,7 @@ export default function CyclePanel({ cycle, ticker }) {
       </div>
 
       {/* ── Phase guidance ── */}
-      <div className="cp-guidance" style={{ borderColor: phaseColor }}>
+      <div className="cp-guidance" style={{ '--c': phaseColor }}>
         <div className="cp-guidance-eyebrow" style={{ color: phaseColor }}>What this means for your trades</div>
         <div className="cp-guidance-body">{phaseHint}</div>
       </div>
@@ -294,10 +289,11 @@ export default function CyclePanel({ cycle, ticker }) {
               desc: 'Price has broken below the 13-week EMA. RSI is sub-50. The cycle has turned. Calls are now low-probability trades. Patience — the next Accumulation phase is coming. The cycle always repeats.',
             },
           ].map(p => (
-            <div key={p.id} className={`cp-phase-card${phase === p.id ? ' cp-phase-card-active' : ''}`} style={{ borderColor: phase === p.id ? p.color : undefined }}>
+            <div key={p.id} className={`cp-phase-card${phase === p.id ? ' cp-phase-card-active' : ''}`} style={{ '--c': p.color }}>
               <div className="cp-phase-card-hdr">
                 <span className="cp-phase-card-dot" style={{ background: p.color }} />
-                <span className="cp-phase-card-name" style={{ color: phase === p.id ? p.color : undefined }}>{p.label}</span>
+                <span className="cp-phase-card-name">{p.label}</span>
+                {phase === p.id && <span className="cp-phase-now">NOW</span>}
                 <span className="cp-phase-card-weeks">{p.weeks}</span>
               </div>
               <p className="cp-phase-card-desc">{p.desc}</p>

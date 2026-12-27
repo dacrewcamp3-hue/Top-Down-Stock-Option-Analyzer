@@ -126,3 +126,76 @@ export function activeFvgs(fvgs = [], priceMin, priceMax, perSide = 3) {
   const pick = kind => open.filter(g => g.kind === kind).slice(-perSide)
   return [...pick('bull'), ...pick('bear')]
 }
+
+/**
+ * Buy/sell pressure heat per price row, on the SAME rows and bar window as the volume profile.
+ * Estimated from OHLC (no tick data): each bar's volume is split by where it closed in its
+ * range — close at the high = all buying, close at the low = all selling, mid = half/half —
+ * then spread across the rows its high–low range covers (overlap-weighted, mirroring
+ * calcVolumeProfile so the totals line up row for row).
+ *
+ * Returns one entry per row: { priceLo, priceHi, buy, sell, total,
+ *   delta (-1 all selling … +1 all buying), share (row volume ÷ busiest row, 0–1) }.
+ */
+export function pressureHeat({ highs, lows, closes, volumes, rows, lookback }) {
+  if (!rows?.length || !highs?.length) return []
+  const N = rows.length
+  const priceMin = rows[0].priceLo, priceMax = rows[N - 1].priceHi
+  const step = (priceMax - priceMin) / N
+  if (!(step > 0)) return []
+  const buy = new Float64Array(N), sell = new Float64Array(N)
+  const idx = p => Math.max(0, Math.min(N - 1, Math.floor((p - priceMin) / step)))
+  const start = Math.max(0, highs.length - (lookback ?? highs.length))
+  for (let i = start; i < highs.length; i++) {
+    const vol = volumes?.[i] || 0
+    const hi = highs[i], lo = lows[i], c = closes[i]
+    if (!(vol > 0) || hi == null || lo == null || c == null) continue
+    const range = hi - lo
+    const buyFrac = range > 0 ? Math.max(0, Math.min(1, (c - lo) / range)) : 0.5
+    const loIdx = idx(lo), hiIdx = idx(hi)
+    if (range <= 0 || loIdx === hiIdx) {
+      buy[loIdx] += vol * buyFrac; sell[loIdx] += vol * (1 - buyFrac); continue
+    }
+    for (let b = loIdx; b <= hiIdx; b++) {
+      const rowLo = priceMin + b * step, rowHi = rowLo + step
+      const overlap = Math.min(hi, rowHi) - Math.max(lo, rowLo)
+      if (overlap <= 0) continue
+      const v = vol * (overlap / range)
+      buy[b] += v * buyFrac; sell[b] += v * (1 - buyFrac)
+    }
+  }
+  let maxTotal = 0
+  for (let b = 0; b < N; b++) maxTotal = Math.max(maxTotal, buy[b] + sell[b])
+  return rows.map((r, b) => {
+    const total = buy[b] + sell[b]
+    return {
+      priceLo: r.priceLo, priceHi: r.priceHi, buy: buy[b], sell: sell[b], total,
+      delta: total > 0 ? (buy[b] - sell[b]) / total : 0,
+      share: maxTotal > 0 ? total / maxTotal : 0,
+    }
+  })
+}
+
+/**
+ * Callouts for the heat ribbon.
+ *  buyers  — the row where buying most clearly won on real volume (max delta × share, delta ≥ 0.2, share ≥ 0.25)
+ *  sellers — the same for selling
+ *  atPrice — the row containing `price` with its state: 'buy' | 'sell' | 'even' (|delta| < 0.1)
+ * Prices are row midpoints. Any piece is null when nothing qualifies.
+ */
+export function heatHighlights(rows = [], price = null) {
+  const mid = r => (r.priceLo + r.priceHi) / 2
+  let buyers = null, sellers = null, bestB = 0, bestS = 0
+  for (const r of rows) {
+    if (!(r.total > 0) || r.share < 0.25) continue
+    const score = Math.abs(r.delta) * r.share
+    if (r.delta >= 0.2 && score > bestB) { bestB = score; buyers = { price: mid(r), delta: r.delta, share: r.share } }
+    if (r.delta <= -0.2 && score > bestS) { bestS = score; sellers = { price: mid(r), delta: r.delta, share: r.share } }
+  }
+  let atPrice = null
+  if (price != null && rows.length) {
+    const r = rows.find(x => price >= x.priceLo && price <= x.priceHi)
+    if (r && r.total > 0) atPrice = { delta: r.delta, state: r.delta >= 0.1 ? 'buy' : r.delta <= -0.1 ? 'sell' : 'even' }
+  }
+  return { buyers, sellers, atPrice }
+}

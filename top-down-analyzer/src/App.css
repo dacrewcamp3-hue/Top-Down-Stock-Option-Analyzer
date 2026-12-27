@@ -1463,3 +1463,72 @@ body {
   .lpt { padding: 3px 8px; }
   .lpt-price { font-size: 13px; }
 }
+
+/* ── Below-chart deck (Price-Volume, Cycle, Volume Profile, R:R) — matches the chart's look ── */
+.below-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+.bc-card {
+  background:
+    radial-gradient(ellipse 70% 60% at 88% 0%, rgba(49, 46, 129, 0.13), transparent 70%),
+    radial-gradient(ellipse 50% 50% at 0% 100%, rgba(76, 29, 149, 0.07), transparent 70%),
+    #02030a;
+  border: 1px solid #161c38;
+  border-radius: 8px;
+  padding: 14px 16px;
+}
+.bc-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.bc-title {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 1.3px;
+  text-transform: uppercase;
+  color: #a5b4fc;
+}
+.bc-sub {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #5d6f93;
+  cursor: default;
+}
+.bc-head-right { margin-left: auto; }
+.bc-tile {
+  background: rgba(15, 23, 48, 0.55);
+  border: 1px solid #1a2546;
+  border-radius: 7px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: default;
+  min-width: 0;
+}
+.bc-tile-lbl {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: #6b7ca0;
+}
+.bc-tile-val {
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.05;
+  color: #e2e8f0;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.2px;
+}
+.bc-tile-sub {
+  font-size: 10px;
+  font-weight: 600;
+  color: #6b7ca0;
+}

@@ -37,8 +37,6 @@ const QUADS = {
 }
 
 const KIND_COLOR = { bull: '#10b981', bear: '#ef4444', warn: '#f59e0b', neutral: '#6b8bb0' }
-const KIND_BG    = { bull: '#01120a', bear: '#130303', warn: '#120d01', neutral: '#0a1120' }
-const KIND_BORD  = { bull: '#065f46', bear: '#7f1d1d', warn: '#4d3800', neutral: '#2a4060' }
 
 // Average of an array
 const avg = arr => arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : 0
@@ -184,133 +182,125 @@ export default function PriceVolumePanel({ closes, volumes, chartTf }) {
   const confirmPct = Math.round((counts[confirmKey] / LB) * 100)
 
   const activeColor = KIND_COLOR[active.kind]
-  const activeBg    = KIND_BG[active.kind]
-  const activeBord  = KIND_BORD[active.kind]
+  const quadOrder   = ['upHigh', 'upLow', 'downHigh', 'downLow']
+  const stateCol    = st => st === 'up' ? '#34d399' : st === 'down' ? '#f87171' : '#8b9bbd'
+  const confirmCol  = confirmPct >= 40 ? (priceChgPct >= 0 ? '#34d399' : '#f87171') : '#fbbf24'
 
-  const quadOrder = ['upHigh', 'upLow', 'downHigh', 'downLow']
+  const cell = key => {
+    const q        = QUADS[key]
+    const isActive = key === activeKey
+    const pctFill  = Math.round(counts[key] / LB * 100)
+    return (
+      <div key={key} className={`pvp-cell${isActive ? ' on' : ''}`} style={{ '--q': KIND_COLOR[q.kind] }} data-tip={q.tip}>
+        <div className="pvp-cell-top">
+          <span className="pvp-cell-count">{counts[key]}<small>/{LB}</small></span>
+          {isActive && <span className="pvp-now">NOW</span>}
+        </div>
+        <div className="pvp-cell-concl">{q.conclusion}</div>
+        <div className="pvp-cell-action">{q.action}</div>
+        <div className="pvp-cell-bar"><i style={{ width: `${pctFill}%` }} /></div>
+      </div>
+    )
+  }
 
   return (
-    <div className="pvp-wrap">
+    <div className="pvp-wrap bc-card">
 
       {/* Header */}
-      <div className="pvp-header">
-        <span className="pvp-title">PRICE-VOLUME RELATIONSHIP</span>
-        <span className="pvp-period"
+      <div className="bc-head">
+        <span className="bc-title">Price-Volume Relationship</span>
+        <span className="bc-sub"
           data-tip="Measures whether the current price trend is confirmed or denied by volume. A move needs a decisive direction AND expanding participation to carry conviction — a drift on flat volume gets flagged as no-edge, not a signal.">
-          10-{unit} price · 5-{unit} vs 15-{unit} participation · neutral band applied
+          Price over the last 10 {unitP} · volume: last 5 vs prior 15 · neutral band applied
         </span>
       </div>
 
-      {/* Active verdict */}
-      <div className="pvp-verdict" style={{ background: activeBg, borderColor: activeBord }}
-        data-tip={active.tip}>
-        <div className="pvp-verdict-top">
-          <div className="pvp-verdict-tags">
-            <span className="pvp-tag" style={{ color: activeColor, borderColor: activeBord, background: `${activeColor}18` }}>
-              {priceLabel}
-            </span>
-            <span className="pvp-verdict-plus">+</span>
-            <span className="pvp-tag" style={{ color: activeColor, borderColor: activeBord, background: `${activeColor}18` }}>
-              {volLabel}
-            </span>
+      {/* Verdict hero */}
+      <div className="pvp-hero" style={{ '--k': activeColor }} data-tip={active.tip}>
+        <div className="pvp-hero-kind">{kindText}</div>
+        <div className="pvp-hero-main">
+          <div className="pvp-hero-tags">
+            <span className="pvp-chip" style={{ color: stateCol(priceState) }}>{priceLabel}</span>
+            <span className="pvp-plus">+</span>
+            <span className="pvp-chip" style={{ color: stateCol(volState) }}>{volLabel}</span>
           </div>
-          <span className="pvp-verdict-kind" style={{ color: activeColor }}>
-            {kindText}
-          </span>
-        </div>
-        <div className="pvp-verdict-conclusion">{active.conclusion}</div>
-        <div className="pvp-verdict-action" style={{ color: activeColor }}>
-          → {active.action}
+          <div className="pvp-hero-concl">{active.conclusion}</div>
+          <div className="pvp-hero-action">→ {active.action}</div>
         </div>
       </div>
 
       {/* Volume divergence flag */}
       {divergence && (
-        <div className="pvp-diverge"
-          style={{
-            background:   divergence.kind === 'bullish' ? '#01120a' : '#130303',
-            borderColor:  divergence.kind === 'bullish' ? '#065f46' : '#7f1d1d',
-          }}>
-          <span className="pvp-diverge-label" style={{ color: divergence.kind === 'bullish' ? '#10b981' : '#ef4444' }}>
-            ⚠ {divergence.label}
-          </span>
+        <div className="pvp-diverge" style={{ '--k': divergence.kind === 'bullish' ? '#10b981' : '#ef4444' }}>
+          <span className="pvp-diverge-label">⚠ {divergence.label}</span>
           <span className="pvp-diverge-text">{divergence.text}</span>
         </div>
       )}
 
-      {/* 2×2 reference grid */}
-      <div className="pvp-grid-cap"
-        data-tip="How the last 20 bars landed, classified one bar at a time by its own close direction and whether its volume beat the 20-bar average. This is a distribution reference — distinct from the participation-trend read in the verdict above.">
-        Last 20 {unitP} · per-bar distribution (reference)
-      </div>
-      <div className="pvp-grid">
-        {quadOrder.map(key => {
-          const q        = QUADS[key]
-          const isActive = key === activeKey
-          const qColor   = KIND_COLOR[q.kind]
-          const qBg      = isActive ? KIND_BG[q.kind]   : '#070d1c'
-          const qBord    = isActive ? KIND_BORD[q.kind] : '#1a2e48'
+      <div className="pvp-body">
+        {/* Quadrant map — last 20 bars, each sorted by its own close direction and volume vs average */}
+        <div className="pvp-map">
+          <div className="pvp-map-cap"
+            data-tip="How the last 20 bars landed, classified one bar at a time by its own close direction and whether its volume beat the 20-bar average. This is a distribution reference — distinct from the participation-trend read in the verdict above.">
+            Last 20 {unitP} · each bar sorted by its close and its volume
+          </div>
+          <div className="pvp-map-grid">
+            <span />
+            <span className="pvp-axis">Volume above avg ▲</span>
+            <span className="pvp-axis">Volume below avg ▼</span>
+            <span className="pvp-axis pvp-axis-row up">Price<br />▲</span>
+            {cell(quadOrder[0])}
+            {cell(quadOrder[1])}
+            <span className="pvp-axis pvp-axis-row dn">Price<br />▼</span>
+            {cell(quadOrder[2])}
+            {cell(quadOrder[3])}
+          </div>
+        </div>
 
-          return (
-            <div key={key} className={`pvp-quad${isActive ? ' pvp-quad-active' : ''}`}
-              style={{ background: qBg, borderColor: qBord }}
-              data-tip={q.tip}>
-              <div className="pvp-quad-labels">
-                <span className="pvp-quad-dir" style={{ color: isActive ? qColor : '#3a5a7a' }}>
-                  {q.priceDir} price · {q.volDir} vol
-                </span>
-                {isActive && <span className="pvp-quad-now" style={{ color: qColor }}>NOW</span>}
-              </div>
-              <div className="pvp-quad-conclusion" style={{ color: isActive ? '#b0cce0' : '#3a5a7a' }}>
-                {q.conclusion}
-              </div>
-              <div className="pvp-quad-action" style={{ color: isActive ? qColor : '#2a4060' }}>
-                {q.action}
-              </div>
-              {/* Mini bar showing how often this appeared in last 20 bars */}
-              <div className="pvp-quad-bar-wrap">
-                <div className="pvp-quad-bar-track">
-                  <div className="pvp-quad-bar-fill"
-                    style={{ width: `${Math.round(counts[key] / LB * 100)}%`, background: isActive ? qColor : '#1e3050' }} />
-                </div>
-                <span className="pvp-quad-bar-lbl" style={{ color: isActive ? qColor : '#2a4060' }}>
-                  {counts[key]}/{LB} bars
-                </span>
-              </div>
+        {/* Supporting stats */}
+        <div className="pvp-kpis">
+          <div className="bc-tile"
+            data-tip={`Net price change over the last 10 ${unitP}. It counts as a trend only if its size beats one typical bar's move (±${priceBand.toFixed(1)}% here); smaller = flat, read as no-edge.`}>
+            <span className="bc-tile-lbl">Price change · last 10 {unitP}</span>
+            <span className="bc-tile-val" style={{ color: stateCol(priceState) }}>
+              {priceChgPct >= 0 ? '+' : ''}{priceChgPct.toFixed(1)}%
+            </span>
+            <span className="bc-tile-sub">trend needs ±{priceBand.toFixed(1)}% · {priceState === 'flat' ? 'reads flat' : `reads ${priceState}`}</span>
+          </div>
+          <div className="bc-tile"
+            data-tip={`Participation trend: recent 5-${unit} average volume vs the prior 15-${unit} average. Beyond ±${VOL_BAND}% it reads as expanding or contracting; within the band it's flat. This is the volume dimension of the verdict.`}>
+            <span className="bc-tile-lbl">Participation · last 5 vs prior 15</span>
+            <span className="bc-tile-val" style={{ color: stateCol(volState) }}>
+              {volChgPct >= 0 ? '+' : ''}{volChgPct.toFixed(0)}%
+            </span>
+            <div className="pvp-meter center">
+              <i style={{
+                left: volChgPct >= 0 ? '50%' : `${50 - Math.min(50, Math.abs(volChgPct) / 2)}%`,
+                width: `${Math.min(50, Math.abs(volChgPct) / 2)}%`,
+                background: stateCol(volState),
+              }} />
+              <b style={{ left: `${50 - VOL_BAND / 2}%`, width: `${VOL_BAND}%` }} />
             </div>
-          )
-        })}
-      </div>
-
-      {/* Supporting stats */}
-      <div className="pvp-stats">
-        <div className="pvp-stat"
-          data-tip={`Net price change over the last 10 ${unitP}. It counts as a trend only if its size beats one typical bar's move (±${priceBand.toFixed(1)}% here); smaller = flat, read as no-edge.`}>
-          <span className="pvp-stat-lbl">10-{unit} price change</span>
-          <span className="pvp-stat-val" style={{ color: priceState === 'up' ? '#10b981' : priceState === 'down' ? '#ef4444' : '#6b8bb0' }}>
-            {priceChgPct >= 0 ? '+' : ''}{priceChgPct.toFixed(1)}%
-          </span>
-        </div>
-        <div className="pvp-stat"
-          data-tip={`Participation trend: recent 5-${unit} average volume vs the prior 15-${unit} average. Beyond ±${VOL_BAND}% it reads as expanding or contracting; within the band it's flat. This is the volume dimension of the verdict.`}>
-          <span className="pvp-stat-lbl">Participation (5 vs 15 {unitP})</span>
-          <span className="pvp-stat-val" style={{ color: volState === 'up' ? '#10b981' : volState === 'down' ? '#ef4444' : '#6b8bb0' }}>
-            {volChgPct >= 0 ? '+' : ''}{volChgPct.toFixed(0)}%
-          </span>
-        </div>
-        <div className="pvp-stat"
-          data-tip={`Of the last 20 ${unitP}, the share of total volume that traded on up-closing bars vs down-closing bars. Above 58% = accumulation (buyers paying up), below 42% = distribution (selling pressure).`}>
-          <span className="pvp-stat-lbl">Up vs down volume</span>
-          <span className="pvp-stat-val" style={{ color: accumColor }}>
-            {accumPct}% <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: 0.3 }}>{accumLabel}</span>
-          </span>
-        </div>
-        <div className="pvp-stat"
-          data-tip={`Reference: of the last 20 ${unitP}, ${counts[confirmKey]} were high-volume bars moving in the ${priceChgPct >= 0 ? 'up' : 'down'} direction (volume above the 20-bar average). Higher = more consistent participation behind the recent price direction.`}>
-          <span className="pvp-stat-lbl">{priceChgPct >= 0 ? 'High-vol up bars' : 'High-vol down bars'}</span>
-          <span className="pvp-stat-val" style={{ color: confirmPct >= 40 ? (priceChgPct >= 0 ? '#10b981' : '#ef4444') : '#f59e0b' }}>
-            {counts[confirmKey]}/{LB} ({confirmPct}%)
-          </span>
+          </div>
+          <div className="bc-tile"
+            data-tip={`Of the last 20 ${unitP}, the share of total volume that traded on up-closing bars vs down-closing bars. Above 58% = accumulation (buyers paying up), below 42% = distribution (selling pressure).`}>
+            <span className="bc-tile-lbl">Up vs down volume</span>
+            <span className="bc-tile-val" style={{ color: accumColor }}>
+              {accumPct}% <span className="pvp-kpi-tag">{accumLabel}</span>
+            </span>
+            <div className="pvp-split">
+              <i style={{ width: `${accumPct}%` }} className="up" />
+              <i style={{ width: `${100 - accumPct}%` }} className="dn" />
+            </div>
+          </div>
+          <div className="bc-tile"
+            data-tip={`Reference: of the last 20 ${unitP}, ${counts[confirmKey]} were high-volume bars moving in the ${priceChgPct >= 0 ? 'up' : 'down'} direction (volume above the 20-bar average). Higher = more consistent participation behind the recent price direction.`}>
+            <span className="bc-tile-lbl">{priceChgPct >= 0 ? 'High-vol up bars' : 'High-vol down bars'}</span>
+            <span className="bc-tile-val" style={{ color: confirmCol }}>
+              {counts[confirmKey]}/{LB} <span className="pvp-kpi-tag">{confirmPct}%</span>
+            </span>
+            <div className="pvp-meter"><i style={{ width: `${confirmPct}%`, background: confirmCol }} /></div>
+          </div>
         </div>
       </div>
 

@@ -1,6 +1,10 @@
 .pc-wrap {
-  background: #040b16;
-  border: 1px solid #162030;
+  /* Deep-space backdrop: near-black with faint indigo/violet glows (matches the chart sky) */
+  background:
+    radial-gradient(ellipse 80% 60% at 70% 0%, rgba(49, 46, 129, 0.16), transparent 70%),
+    radial-gradient(ellipse 60% 50% at 10% 100%, rgba(76, 29, 149, 0.10), transparent 70%),
+    #02030a;
+  border: 1px solid #161c38;
   border-radius: 8px;
   overflow: hidden;
 }
@@ -479,3 +483,92 @@
   font-family: monospace;
 }
 .pc-depth-sub { color: #5a7896; font-size: 10px; margin-left: -4px; }
+
+/* ── OHLC readout (top bar) ─────────────────────────────────────────────── */
+.pc-ohlc {
+  display: flex;
+  align-items: stretch;
+  background: rgba(15, 23, 48, 0.55);
+  border: 1px solid #1a2546;
+  border-radius: 7px;
+  overflow: hidden;
+  transition: border-color 0.12s;
+}
+.pc-ohlc-hov { border-color: #3b5bdb; }
+.pc-ohlc-cell, .pc-ohlc-chg {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 3px 9px;
+  border-right: 1px solid #141d38;
+  line-height: 1.15;
+}
+.pc-ohlc-lbl {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: #5d6f93;
+}
+.pc-ohlc-val {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #dbe6f5;
+  white-space: nowrap;
+}
+.pc-ohlc-time { font-size: 11px; color: #9fb0d0; }
+.pc-ohlc-chg { border-right: none; }
+.pc-ohlc-chg.up { background: rgba(16, 185, 129, 0.14); }
+.pc-ohlc-chg.dn { background: rgba(239, 68, 68, 0.14); }
+.pc-ohlc-chg.up .pc-ohlc-val { color: #34d399; }
+.pc-ohlc-chg.dn .pc-ohlc-val { color: #f87171; }
+.pc-ohlc-chg.up .pc-ohlc-lbl { color: #2f9e77; }
+.pc-ohlc-chg.dn .pc-ohlc-lbl { color: #c25555; }
+
+/* ── EMA chips (under the top bar) ──────────────────────────────────────── */
+.pc-emas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid #10182e;
+}
+.pc-ema-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 9px 3px 6px;
+  border: 1px solid;
+  border-radius: 7px;
+  cursor: pointer;
+  user-select: none;
+  transition: opacity 0.12s, filter 0.12s;
+}
+.pc-ema-chip:hover { filter: brightness(1.25); }
+.pc-ema-chip:focus-visible { outline: 1px solid #60a5fa; outline-offset: 1px; }
+.pc-ema-chip.off { opacity: 0.35; }
+.pc-ema-chip.off .pc-ema-tag { text-decoration: line-through; }
+.pc-ema-swatch { width: 3px; height: 20px; border-radius: 2px; flex-shrink: 0; }
+.pc-ema-name { display: flex; flex-direction: column; line-height: 1.1; }
+.pc-ema-tag { font-size: 10px; font-weight: 800; letter-spacing: 0.3px; }
+.pc-ema-nick { font-size: 8.5px; color: #6b7c9e; font-weight: 600; }
+.pc-ema-val {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #e6eefb;
+  font-variant-numeric: tabular-nums;
+}
+.pc-ema-dist {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pc-ema-dist.up { color: #34d399; background: rgba(16, 185, 129, 0.12); }
+.pc-ema-dist.dn { color: #f87171; background: rgba(239, 68, 68, 0.12); }
+.pc-emas-note { margin-left: auto; font-size: 9px; color: #4d5d80; }
