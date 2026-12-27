@@ -1807,17 +1807,57 @@ export default function PriceChart({
     const y = yOf(wall.price)
     return y < PT + 2 || y > PH - 2 ? null : { price: wall.price, y }
   })()
+  // ── Price targets, grouped ────────────────────────────────────────────────────
+  // Targets closer than TGT_MERGE_PX on screen share one line + one pill ("T1–T3 $a–b").
+  // Targets beyond the visible range are listed in one edge pill (▲ above / ▼ below).
+  const TGT_COLORS = ['#10b981', '#34d399', '#6ee7b7', '#a7f3d0', '#86efac']
+  const TGT_MERGE_PX = 10
+  const tgtX0 = PL + (AX_X - PL) * 0.6   // target lines cover only the right side of the chart
+  const targetInfo = (() => {
+    const all = (swingTargets ?? []).slice(0, 5)
+      .map((px, idx) => ({ px, idx }))
+      .filter(t => t.px != null && isFinite(t.px))
+    const vis = all.filter(t => t.px > d.priceMin && t.px < d.priceMax)
+      .map(t => ({ ...t, y: yOf(t.px) }))
+      .sort((a, b) => a.y - b.y)
+    const groups = []
+    vis.forEach(t => {
+      const g = groups[groups.length - 1]
+      if (g && t.y - g.items[g.items.length - 1].y < TGT_MERGE_PX) g.items.push(t)
+      else groups.push({ items: [t] })
+    })
+    const label = items => {
+      const byIdx = [...items].sort((a, b) => a.idx - b.idx)
+      const first = byIdx[0], last = byIdx[byIdx.length - 1]
+      if (byIdx.length === 1) return `T${first.idx + 1}  $${fmtPx(first.px)}`
+      const lo = Math.min(...byIdx.map(t => t.px)), hi = Math.max(...byIdx.map(t => t.px))
+      const names = byIdx.length === 2 ? `T${first.idx + 1}·T${last.idx + 1}` : `T${first.idx + 1}–T${last.idx + 1}`
+      return `${names}  $${fmtPx(lo)}–${fmtPx(hi)}`
+    }
+    const tip = items => [...items].sort((a, b) => a.idx - b.idx).map(t => `T${t.idx + 1}  $${fmtPx(t.px)}`).join('\n')
+    const out = groups.map(g => {
+      const lead = g.items.reduce((m, t) => (t.idx < m.idx ? t : m), g.items[0])   // lowest T number leads
+      return { ...g, lead, y: lead.y, yTop: g.items[0].y, yBot: g.items[g.items.length - 1].y,
+        text: label(g.items), tip: tip(g.items), col: TGT_COLORS[lead.idx] }
+    })
+    const above = all.filter(t => t.px >= d.priceMax), below = all.filter(t => t.px <= d.priceMin)
+    const edge = (items, dir) => items.length ? { items, dir, text: `${dir === 'up' ? '▲' : '▼'} ${label(items)}`, tip: tip(items), col: TGT_COLORS[Math.min(...items.map(t => t.idx))] } : null
+    return { groups: out, above: edge(above, 'up'), below: edge(below, 'down') }
+  })()
+  const pillW = (text, fs) => Math.max(LANE_W, Math.round(text.length * fs * 0.6 + 12))
+
   const laneLabels = (() => {
     const req = []
     const inRange = px => px != null && px > d.priceMin && px < d.priceMax
     if (inRange(orbHigh)) req.push({ key: 'orh', y: yOf(orbHigh), text: `ORH  $${fmtPx(orbHigh)}`, col: '#f59e0b', fill: '#120d00', fs: 8, fw: 900, op: 1 })
     if (inRange(orbLow))  req.push({ key: 'orl', y: yOf(orbLow),  text: `ORL  $${fmtPx(orbLow)}`,  col: '#f59e0b', fill: '#120d00', fs: 8, fw: 900, op: 1 })
-    const tColors = ['#10b981', '#34d399', '#6ee7b7', '#a7f3d0', '#86efac']
-    ;(swingTargets ?? []).slice(0, 5).forEach((tPx, idx) => {
-      if (!inRange(tPx)) return
-      req.push({ key: `t${idx}`, y: yOf(tPx), text: `T${idx + 1}  $${fmtPx(tPx)}`, col: tColors[idx], fill: '#020d06',
-        fs: idx === 0 ? 8 : 7.5, fw: idx === 0 ? 900 : 800, op: idx === 0 ? 0.95 : idx === 1 ? 0.85 : 0.7 })
+    targetInfo.groups.forEach(g => {
+      const i = g.lead.idx
+      req.push({ key: `t${i}`, y: g.y, text: g.text, tip: g.tip, col: g.col, fill: '#020d06',
+        fs: i === 0 ? 8 : 7.5, fw: i === 0 ? 900 : 800, op: i === 0 ? 0.95 : i === 1 ? 0.88 : 0.78 })
     })
+    if (targetInfo.above) req.push({ key: 't-up', y: PT, text: targetInfo.above.text, tip: targetInfo.above.tip, col: targetInfo.above.col, fill: '#020d06', fs: 7.5, fw: 800, op: 0.85, edge: true })
+    if (targetInfo.below) req.push({ key: 't-dn', y: PH, text: targetInfo.below.text, tip: targetInfo.below.tip, col: targetInfo.below.col, fill: '#020d06', fs: 7.5, fw: 800, op: 0.85, edge: true })
     const ref = (px, key, text, col, show = true) => {
       if (!show || px == null) return
       const y = yOf(px)
@@ -1836,6 +1876,8 @@ export default function PriceChart({
     for (let i = out.length - 1; i >= 0; i--) out[i].ly = Math.min(out[i].ly, i < out.length - 1 ? out[i + 1].ly - step : hi)
     return out
   })()
+  // Left edge of the widest lane pill — other in-chart pills clamp before it
+  const laneLeft = Math.min(LANE_X, ...laneLabels.map(r => LANE_X + LANE_W - pillW(r.text, r.fs)))
 
   return (
     <div className="pc-wrap" style={{ position: 'relative' }}>
@@ -2470,24 +2512,34 @@ export default function PriceChart({
 
         {/* ── 15M Swing Targets (T1–T5) — Tier 1: bold, T1 most prominent ── */}
         {swingTargets?.length > 0 && (() => {
-          const tColors = ['#10b981', '#34d399', '#6ee7b7', '#a7f3d0', '#86efac']
-          const visible = swingTargets.slice(0, 5).filter(px => px > d.priceMin && px < d.priceMax)
-          if (!visible.length) return null
+          if (!targetInfo.groups.length) return null
+          const fadeId = `${priceClipId}-tgtfade`
           return (
             <g pointerEvents="none">
-              {swingTargets.slice(0, 5).map((tPx, idx) => {
-                if (tPx < d.priceMin || tPx > d.priceMax) return null
-                const y   = yOf(tPx)
-                const col = tColors[idx] || '#10b981'
-                const sw  = idx === 0 ? 1.4 : idx === 1 ? 1.1 : 0.9
-                const op  = idx === 0 ? 0.95 : idx === 1 ? 0.82 : 0.65
-                return (
-                  <g key={`st-${idx}`}>
-                    <line x1={PL} y1={y} x2={VW - PR} y2={y}
-                      stroke={col} strokeWidth={sw} strokeDasharray="6,4" opacity={op} />
-                  </g>
-                )
-              })}
+              <defs>
+                <linearGradient id={fadeId} gradientUnits="userSpaceOnUse" x1={tgtX0} y1="0" x2={AX_X} y2="0">
+                  <stop offset="0" stopColor="#fff" stopOpacity="0" />
+                  <stop offset="0.25" stopColor="#fff" stopOpacity="1" />
+                </linearGradient>
+                <mask id={`${fadeId}-m`}><rect x={tgtX0} y={PT} width={AX_X - tgtX0} height={PH - PT} fill={`url(#${fadeId})`} /></mask>
+              </defs>
+              <g mask={`url(#${fadeId}-m)`}>
+                {targetInfo.groups.map(g => {
+                  const i  = g.lead.idx
+                  const sw = i === 0 ? 1.4 : i === 1 ? 1.1 : 0.9
+                  const op = i === 0 ? 0.95 : i === 1 ? 0.82 : 0.65
+                  return (
+                    <g key={`st-${i}`}>
+                      {g.items.length > 1 && (
+                        <rect x={tgtX0} y={g.yTop - 1.5} width={AX_X - tgtX0} height={g.yBot - g.yTop + 3}
+                          fill={g.col} opacity="0.08" />
+                      )}
+                      <line x1={tgtX0} y1={g.y} x2={AX_X} y2={g.y}
+                        stroke={g.col} strokeWidth={sw} strokeDasharray="6,4" opacity={op} />
+                    </g>
+                  )
+                })}
+              </g>
             </g>
           )
         })()}
@@ -3109,14 +3161,16 @@ export default function PriceChart({
         {/* ── Right-edge label lane (ORH/ORL, T1–T5, PDH/PDL, PMH/PML, NEXT WALL) — spread so none overlap ── */}
         <g pointerEvents="none">
           {laneLabels.map(r => {
-            const moved = Math.abs(r.ly - r.y) > 1
+            const moved = !r.edge && Math.abs(r.ly - r.y) > 1
+            const w = pillW(r.text, r.fs), x = LANE_X + LANE_W - w
             return (
-              <g key={`lane-${r.key}`} opacity={r.op}>
+              <g key={`lane-${r.key}`} opacity={r.op} pointerEvents={r.tip ? 'all' : 'none'}>
+                {r.tip && <title>{r.tip}</title>}
                 {moved && (
-                  <line x1={LANE_X - 6} y1={r.y} x2={LANE_X} y2={r.ly} stroke={r.col} strokeWidth="0.7" opacity="0.7" />
+                  <line x1={x - 6} y1={r.y} x2={x} y2={r.ly} stroke={r.col} strokeWidth="0.7" opacity="0.7" />
                 )}
-                <rect x={LANE_X} y={r.ly - LANE_H / 2} width={LANE_W} height={LANE_H} rx="2.5"
-                  fill={r.fill} fillOpacity="0.94" stroke={r.col} strokeWidth="0.7" />
+                <rect x={x} y={r.ly - LANE_H / 2} width={w} height={LANE_H} rx="2.5"
+                  fill={r.fill} fillOpacity="0.94" stroke={r.col} strokeWidth="0.7" strokeDasharray={r.edge ? '2,1.5' : undefined} />
                 <text x={LANE_X + LANE_W - 5} y={r.ly + r.fs * 0.36} textAnchor="end"
                   fontSize={r.fs} fill={r.col} fontWeight={r.fw} letterSpacing="0.3">{r.text}</text>
               </g>
@@ -3288,7 +3342,7 @@ export default function PriceChart({
           const yA   = yOf(pullback.zoneHi), yZ = yOf(pullback.zoneLo)
           const top  = Math.max(PT, yA), bot = Math.min(PH, yZ)
           const y618 = yOf(pullback.line618)
-          const pill = (y, text, c, w, lx = Math.max(PL + 2, Math.min(lx0, LANE_X - 8 - w))) => (
+          const pill = (y, text, c, w, lx = Math.max(PL + 2, Math.min(lx0, laneLeft - 8 - w))) => (
             <g>
               <rect x={lx} y={y - 9} width={w} height={12} rx="2" fill="#050d1a" fillOpacity="0.88"
                 stroke={c} strokeWidth="0.6" strokeOpacity="0.6" />
