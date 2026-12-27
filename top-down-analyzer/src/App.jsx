@@ -51,6 +51,7 @@ import GlobalTooltip from './components/GlobalTooltip'
 import ErrorBoundary from './components/ErrorBoundary'
 import LivePriceTicker from './components/LivePriceTicker'
 import DataHealthLight from './components/DataHealthLight'
+import SimpleView from './components/SimpleView'
 import { SkeletonCard } from './components/LoadingSkeleton'
 import { calcTradeScore } from './utils/calcTradeScore'
 import { mapInBatches } from './utils/batch'
@@ -1317,6 +1318,43 @@ export default function App() {
       confluenceResult.totalBull, confluenceResult.totalBear, weeklyAlign, adxSignal, fourHBars, orbRetest,
       earningsDate, chainFetchDone, optionsChain, fiveMBars, notifEnabled, swingTargets, setupGrade?.grade])
 
+  // ── Shared inputs for the data health light and the Simple View ──────────────
+  const healthProps = useMemo(() => ({
+    sessionOpen:   getMarketSession().session === 'open',
+    lastUpdatedMs: lastUpdated?.getTime() ?? null,
+    tfBars:        { W: weeklyBars, D: dailyBars, '4H': fourHBars, '1H': oneHBars, '15M': fifteenMBars, '5M': fiveMBars },
+    livePrice:     currentPrice,
+    vixData, breadthData, optionsChain, chainFetchDone, earningsDate,
+  }), [lastUpdated, weeklyBars, dailyBars, fourHBars, oneHBars, fifteenMBars, fiveMBars, currentPrice,
+      vixData, breadthData, optionsChain, chainFetchDone, earningsDate])
+
+  // Same entry checks as the BUY CALLS / BUY PUTS alert, for the Simple View's GO / WAIT
+  const simpleAlertEval = useMemo(() => {
+    if (!liveLoaded || !ticker) return null
+    const now = Date.now()
+    const sessionOpen = healthProps.sessionOpen
+    return evaluateAlert({
+      confluenceSignal: confluenceResult.signal,
+      master:           masterSignal,
+      weeklySignal:     weeklyAlign?.signal ?? null,
+      dailyGate:        confluenceResult.dailyGate,
+      adx:              adxSignal,
+      fourHBars,
+      orbSignal:        orbRetest?.signal ?? null,
+      orbBreakDir:      orbRetest?.breakDir ?? null,
+      earningsDays:     earningsDate ? Math.round((earningsDate.getTime() - now) / 86400000) : null,
+      chainLoaded:      chainFetchDone,
+      optionsEmpty:     !!optionsChain?.empty,
+      freshness: dataFreshness({
+        lastUpdatedMs: healthProps.lastUpdatedMs,
+        lastBarMs: fiveMBars?.timestamps?.length ? fiveMBars.timestamps[fiveMBars.timestamps.length - 1] * 1000 : null,
+        sessionOpen, now,
+      }),
+      sessionOpen,
+    })
+  }, [liveLoaded, ticker, healthProps, confluenceResult.signal, confluenceResult.dailyGate, masterSignal, weeklyAlign,
+      adxSignal, fourHBars, orbRetest, earningsDate, chainFetchDone, optionsChain, fiveMBars])
+
   // ── Signal Scoreboard — record the day's CALL / PUT verdict for this ticker ──
   // Once per ticker + direction per ET day, only in the regular session on fresh data,
   // and only when the master signal is not blocked. Graded later on real bars.
@@ -1427,17 +1465,7 @@ export default function App() {
                         : `${Math.round(dataAge / 3600)}h ago`}
                   </span>
                 )}
-                <DataHealthLight
-                  sessionOpen={getMarketSession().session === 'open'}
-                  lastUpdatedMs={lastUpdated?.getTime() ?? null}
-                  tfBars={{ W: weeklyBars, D: dailyBars, '4H': fourHBars, '1H': oneHBars, '15M': fifteenMBars, '5M': fiveMBars }}
-                  livePrice={currentPrice}
-                  vixData={vixData}
-                  breadthData={breadthData}
-                  optionsChain={optionsChain}
-                  chainFetchDone={chainFetchDone}
-                  earningsDate={earningsDate}
-                />
+                <DataHealthLight {...healthProps} />
               </div>
             : <div className="app-subtitle">Stock &amp; Options Signal Confluence</div>
           }
@@ -1652,6 +1680,11 @@ export default function App() {
           <div className="sub-toggle">
             {/* ── Primary workflow tabs ── */}
             <button
+              className={`sub-btn sub-btn-simple${analyzeView === 'simple' ? ' active' : ''}`}
+              onClick={() => setAnalyzeView('simple')}
+              data-tip="Simple — one screen, one decision: GO, WAIT, NO TRADE or STOP, why in one sentence, your entry, stop and targets, how much to buy, and a risk check. Best place to start if you're new."
+            >Simple</button>
+            <button
               className={`sub-btn${analyzeView === 'brief' ? ' active' : ''}`}
               onClick={() => setAnalyzeView('brief')}
               data-tip="Overview — your complete trade summary: signal direction, score, recommended strike, and a ready-to-use entry and exit plan. Start here every time."
@@ -1727,6 +1760,25 @@ export default function App() {
               data-tip="Wyckoff — identifies whether smart money is accumulating (Spring = buy), distributing (UTAD = sell), or in markup/markdown. The most direct read on institutional intent."
             >Wyckoff</button>
           </div>
+
+          {analyzeView === 'simple' && isLoading && <SkeletonCard rows={6} title />}
+          {analyzeView === 'simple' && !isLoading && (
+            <SimpleView
+              ticker={liveLoaded ? ticker : ''}
+              price={currentPrice ?? fiveMBars?.closes?.[fiveMBars.closes.length - 1] ?? null}
+              masterSignal={masterSignal}
+              alertEval={simpleAlertEval}
+              weeklySignal={weeklyAlign?.signal ?? null}
+              earningsDays={earningsDate ? Math.round((earningsDate.getTime() - Date.now()) / 86400000) : null}
+              vix={vixData?.current ?? null}
+              sessionOpen={healthProps.sessionOpen}
+              atr={atr14(fourHBars)}
+              targets={swingTargets}
+              healthProps={healthProps}
+              onFullView={() => setAnalyzeView('brief')}
+              onChart={() => setAnalyzeView('chart')}
+            />
+          )}
 
           {analyzeView === 'brief' && isLoading && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
