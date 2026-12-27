@@ -1296,20 +1296,6 @@ body {
 }
 .chart-compare-clear:hover { color: #06b6d4; border-color: #0e4a6a; }
 
-/* ── Mobile notice ─────────────────────────────────────────────────────────── */
-.mobile-banner { display: none }
-@media (max-width: 768px) {
-  .mobile-banner {
-    display: block;
-    background: #0d1520;
-    color: #94a3b8;
-    font-size: 13px;
-    line-height: 1.5;
-    text-align: center;
-    padding: 10px 20px;
-    border-bottom: 1px solid var(--border);
-  }
-}
 
 /* ── GlobalTooltip (merged from GlobalTooltip.css) ───────────────────────── */
 .gt-wrap {
@@ -1531,4 +1517,10 @@ body {
   font-size: 10px;
   font-weight: 600;
   color: #6b7ca0;
+}
+
+/* ── Phone layout ──────────────────────────────────────────────────────────── */
+@media (max-width: 600px) {
+  .app-ticker-display { flex-wrap: wrap; row-gap: 6px; }
+  .chart-tf-row { flex-wrap: wrap; row-gap: 6px; }
 }

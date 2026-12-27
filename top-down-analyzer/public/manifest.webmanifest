@@ -1,0 +1,17 @@
+{
+  "name": "Top-Down Analyzer",
+  "short_name": "Top-Down",
+  "description": "Multi-timeframe stock & options signals — GO / WAIT / NO TRADE with a plan.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#03050c",
+  "theme_color": "#090d18",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

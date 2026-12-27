@@ -1963,7 +1963,7 @@ export default function PriceChart({
         </div>
 
         {/* Right cluster: compact OHLCV + ⚙ + PRO + zoom */}
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', rowGap: 6 }}>
+        <div className="pc-topbar-right" style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', rowGap: 6 }}>
           {/* OHLC readout — labelled cells; follows the crosshair (real OHLC, not Heikin-Ashi) */}
           <div className={`pc-ohlc${hov ? ' pc-ohlc-hov' : ''}`}
             title={hov ? 'Bar under the cursor (real prices)' : 'Latest bar (real prices)'}>

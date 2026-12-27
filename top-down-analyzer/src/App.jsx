@@ -231,7 +231,7 @@ export default function App() {
   )
   const [showGuideModal,    setShowGuideModal]    = useState(false)
   const [showOnboarding,    setShowOnboarding]    = useState(() => !localStorage.getItem('tda_onboarded'))
-  const [analyzeView,    setAnalyzeView]    = useState(() => localStorage.getItem('tdsa-analyze-view') ?? 'brief')
+  const [analyzeView,    setAnalyzeView]    = useState(() => localStorage.getItem('tdsa-analyze-view') ?? (window.matchMedia?.('(max-width: 700px)').matches ? 'simple' : 'brief'))
   const [scannerView,    setScannerView]    = useState(() => localStorage.getItem('tdsa-scanner-view') ?? 'market')
   const [showSettings,    setShowSettings]    = useState(false)
   const [earningsDate,   setEarningsDate]   = useState(null)
@@ -1401,10 +1401,6 @@ export default function App() {
 
   return (
     <div className="app">
-      <div className="mobile-banner">
-        This app is designed for desktop — charts and panels don't fit small screens well.
-        For the best experience, open it on a laptop or desktop.
-      </div>
       <GlobalTooltip />
 
       {/* Smart alert toasts — fixed bottom-right, blinking on trigger */}

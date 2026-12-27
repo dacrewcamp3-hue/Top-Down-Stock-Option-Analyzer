@@ -3272,11 +3272,7 @@ export default function TradeBrief({
         )}
 
         {/* 2-column grid: each pair of cards sits side by side */}
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
-          gap: 0,
-        }}>
+        <div className="tb-pair-grid">
           <KeyLevels
             fibLevels={fibLevels}
             orbRetest={orbRetest}

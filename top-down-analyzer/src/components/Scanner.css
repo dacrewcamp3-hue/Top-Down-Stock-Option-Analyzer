@@ -1318,3 +1318,9 @@
   background: var(--clr-bull);
   box-shadow: 0 0 5px var(--clr-bull);
 }
+
+/* Phone: title takes the full row, controls drop below it */
+@media (max-width: 600px) {
+  .sc-header-left  { flex: 1 1 100%; }
+  .sc-header-right { align-items: flex-start; }
+}

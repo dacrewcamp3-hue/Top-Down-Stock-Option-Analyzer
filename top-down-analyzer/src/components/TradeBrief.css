@@ -3422,3 +3422,7 @@
   .tb-disc-who { display: none; }
   .tb-disc-d { grid-column: 2; }
 }
+
+/* 2-column card grid — one column on phones so cards never run off screen */
+.tb-pair-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; }
+@media (max-width: 700px) { .tb-pair-grid { grid-template-columns: minmax(0, 1fr); } }

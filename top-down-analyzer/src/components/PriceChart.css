@@ -572,3 +572,14 @@
 .pc-ema-dist.up { color: #34d399; background: rgba(16, 185, 129, 0.12); }
 .pc-ema-dist.dn { color: #f87171; background: rgba(239, 68, 68, 0.12); }
 .pc-emas-note { margin-left: auto; font-size: 9px; color: #4d5d80; }
+
+/* ── Phone layout: readouts wrap instead of running off the right edge ──── */
+@media (max-width: 600px) {
+  .pc-ohlc { flex-wrap: wrap; flex: 1 1 100%; }
+  .pc-ohlc-cell, .pc-ohlc-chg { flex: 1 1 30%; border-bottom: 1px solid #141d38; padding: 3px 7px; }
+  .pc-emas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; padding: 6px 10px; }
+  .pc-ema-chip { gap: 5px; padding: 3px 6px 3px 5px; min-width: 0; }
+  .pc-ema-val { font-size: 12px; }
+  .pc-emas-note { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) { .pc-topbar-right { flex: 1 1 100%; min-width: 0; } }
