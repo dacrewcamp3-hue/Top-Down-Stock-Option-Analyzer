@@ -16,6 +16,7 @@ import EntryRecommendation from './components/EntryRecommendation'
 import SwingCategoryPanel from './components/SwingCategoryPanel'
 import SwingResult, { TimingVerdict } from './components/SwingResult'
 import TradeJournal from './components/TradeJournal'
+import SignalScoreboard from './components/SignalScoreboard'
 const OptionsChain = lazy(() => import('./components/OptionsChain'))
 const Scanner = lazy(() => import('./components/Scanner'))
 const Backtest = lazy(() => import('./components/Backtest'))
@@ -49,6 +50,7 @@ import WatchlistBoard from './components/WatchlistBoard'
 import GlobalTooltip from './components/GlobalTooltip'
 import ErrorBoundary from './components/ErrorBoundary'
 import LivePriceTicker from './components/LivePriceTicker'
+import DataHealthLight from './components/DataHealthLight'
 import { SkeletonCard } from './components/LoadingSkeleton'
 import { calcTradeScore } from './utils/calcTradeScore'
 import { mapInBatches } from './utils/batch'
@@ -65,6 +67,7 @@ const SPXGrowth = lazy(() => import('./components/SPXGrowth'))
 import SmartAlertToast from './components/SmartAlertToast'
 import { pushAlert, expireAlert } from './components/AlertCenter'
 import { evaluateAlert, dataFreshness, inCooldown, markCooldown, expiresAt, ALERT_RULES } from './utils/alertEngine'
+import { recordSignal, atr14 } from './utils/signalTracker'
 import StandDownBanner, { DailyLossGuard } from './components/StandDownBanner'
 const MorningBriefing = lazy(() => import('./components/MorningBriefing'))
 import RRPlanner from './components/RRPlanner'
@@ -1261,6 +1264,12 @@ export default function App() {
           expiresAt: exp,
         })
         playTone(isCall ? 'call' : 'put')
+        recordSignal({                                // Signal Scoreboard — graded automatically later
+          ticker, kind: 'ENTRY', direction: ev.direction,
+          price: fiveMBars?.closes?.[fiveMBars.closes.length - 1] ?? null,
+          atr: atr14(fourHBars), t1: swingTargets?.[0] ?? null,
+          confidence: masterSignal?.confidence ?? null, grade: setupGrade?.grade ?? null, now,
+        })
         activeEntryRef.current  = { ticker, dir: ev.direction, id: a.id, expires: exp }
         cancelStreakRef.current = { count: 0, lastRefresh: null }
       }
@@ -1306,7 +1315,25 @@ export default function App() {
     }
   }, [liveLoaded, ticker, lastUpdated, masterSignal, confluenceResult.signal, confluenceResult.dailyGate,
       confluenceResult.totalBull, confluenceResult.totalBear, weeklyAlign, adxSignal, fourHBars, orbRetest,
-      earningsDate, chainFetchDone, optionsChain, fiveMBars, notifEnabled])
+      earningsDate, chainFetchDone, optionsChain, fiveMBars, notifEnabled, swingTargets, setupGrade?.grade])
+
+  // ── Signal Scoreboard — record the day's CALL / PUT verdict for this ticker ──
+  // Once per ticker + direction per ET day, only in the regular session on fresh data,
+  // and only when the master signal is not blocked. Graded later on real bars.
+  useEffect(() => {
+    if (!liveLoaded || !ticker) return
+    const dir = masterSignal?.direction
+    if ((dir !== 'CALL' && dir !== 'PUT') || masterSignal?.blocked) return
+    if (getMarketSession().session !== 'open') return
+    const lastBarMs = fiveMBars?.timestamps?.length ? fiveMBars.timestamps[fiveMBars.timestamps.length - 1] * 1000 : null
+    if (!dataFreshness({ lastUpdatedMs: lastUpdated?.getTime() ?? null, lastBarMs, sessionOpen: true }).fresh) return
+    recordSignal({
+      ticker, kind: 'VERDICT', direction: dir,
+      price: fiveMBars?.closes?.[fiveMBars.closes.length - 1] ?? null,
+      atr: atr14(fourHBars), t1: swingTargets?.[0] ?? null,
+      confidence: masterSignal?.confidence ?? null, grade: setupGrade?.grade ?? null,
+    })
+  }, [liveLoaded, ticker, lastUpdated, masterSignal, fiveMBars, fourHBars, swingTargets, setupGrade?.grade])
 
   const tickerGapClass = useMemo(() =>
     gapResults.find(r => r.ticker === ticker)?.gapClass ?? null,
@@ -1400,6 +1427,17 @@ export default function App() {
                         : `${Math.round(dataAge / 3600)}h ago`}
                   </span>
                 )}
+                <DataHealthLight
+                  sessionOpen={getMarketSession().session === 'open'}
+                  lastUpdatedMs={lastUpdated?.getTime() ?? null}
+                  tfBars={{ W: weeklyBars, D: dailyBars, '4H': fourHBars, '1H': oneHBars, '15M': fifteenMBars, '5M': fiveMBars }}
+                  livePrice={currentPrice}
+                  vixData={vixData}
+                  breadthData={breadthData}
+                  optionsChain={optionsChain}
+                  chainFetchDone={chainFetchDone}
+                  earningsDate={earningsDate}
+                />
               </div>
             : <div className="app-subtitle">Stock &amp; Options Signal Confluence</div>
           }
@@ -2189,9 +2227,14 @@ export default function App() {
 
       {/* ── Trades tab: Journal ── */}
       {activeTab === 'trades' && (
+        <>
+        <div style={{ maxWidth: 1100, margin: '0 auto', padding: '0 12px' }}>
+          <SignalScoreboard onLoadTicker={t => { setTicker(t); handleFetch(t); setActiveTab('analyze') }} />
+        </div>
         <div style={{ maxWidth: 700, margin: '0 auto', padding: '0 12px' }}>
           <TradeJournal />
         </div>
+        </>
       )}
 
       {/* ── Backtest tab ── */}
