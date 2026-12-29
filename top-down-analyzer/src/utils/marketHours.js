@@ -125,3 +125,14 @@ export function getMarketSession(now = new Date()) {
 export function isMarketOpen(now = new Date()) {
   return getMarketSession(now).session === 'open'
 }
+
+/**
+ * Which session a bar belongs to, from its start time (unix seconds).
+ * 'pre' 04:00–09:30 · 'regular' 09:30–close · 'after' close–close+4h · null outside / weekend / holiday.
+ * Uses that day's real close, so early-close days (1:00pm) put 1:00–5:00pm in after-hours.
+ */
+export function barSession(tsSec) {
+  if (tsSec == null || !isFinite(tsSec)) return null
+  const s = getMarketSession(new Date(tsSec * 1000)).session
+  return s === 'open' ? 'regular' : s === 'pre' ? 'pre' : s === 'after' ? 'after' : null
+}

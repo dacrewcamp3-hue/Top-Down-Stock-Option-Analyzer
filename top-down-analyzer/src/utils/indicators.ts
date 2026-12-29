@@ -269,6 +269,32 @@ export function calcMACD(closes: number[], fast = 12, slow = 26, signal = 9): MA
   }
 }
 
+/**
+ * Full MACD series aligned to `closes` (null until warmed up) — for drawing the MACD panel.
+ * macd = EMA(fast) − EMA(slow); signal = EMA(signal) of macd; hist = macd − signal.
+ * Same EMA (with full-history warm-up) as calcMACD, so the last values match it.
+ */
+export function calcMACDSeries(closes: number[], fast = 12, slow = 26, signal = 9) {
+  const n = closes?.length ?? 0
+  const macd: (number | null)[] = new Array(n).fill(null)
+  const sig:  (number | null)[] = new Array(n).fill(null)
+  const hist: (number | null)[] = new Array(n).fill(null)
+  if (n < slow) return { macd, signal: sig, hist }
+  const ef = calcEMASeries(closes, fast), es = calcEMASeries(closes, slow)
+  const idx: number[] = [], vals: number[] = []
+  for (let i = 0; i < n; i++) {
+    if (ef[i] != null && es[i] != null) { macd[i] = ef[i] - es[i]; idx.push(i); vals.push(macd[i]) }
+  }
+  const ss = calcEMASeries(vals, signal)
+  ss.forEach((v, k) => {
+    if (v == null) return
+    const i = idx[k]
+    sig[i] = v
+    hist[i] = macd[i] - v
+  })
+  return { macd, signal: sig, hist }
+}
+
 // EMA slope over `lookback` bars — positive slope = bull
 export function detectTrend(closes, emaSeries, lookback = 5) {
   const last = emaSeries[emaSeries.length - 1]

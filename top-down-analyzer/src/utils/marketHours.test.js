@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { nyseHolidays, nyseEarlyCloses, getMarketSession, isMarketOpen, etParts } from './marketHours'
+import { nyseHolidays, nyseEarlyCloses, getMarketSession, isMarketOpen, etParts, barSession } from './marketHours'
 
 const sorted = s => [...s].sort()
 const at = iso => new Date(iso)   // all inputs are explicit UTC instants
@@ -65,5 +65,35 @@ describe('getMarketSession (evaluated in ET regardless of local timezone)', () =
   })
   it('etParts reports the ET date across the UTC midnight boundary', () => {
     expect(etParts(at('2026-12-21T03:00:00Z')).dateStr).toBe('2026-12-20')
+  })
+})
+
+describe('barSession', () => {
+  // Unix seconds for an ET wall-clock time (EST = UTC-5 in December, EDT = UTC-4 in July)
+  const et = (iso, offsetH) => Date.parse(`${iso}:00Z`) / 1000 + offsetH * 3600
+  it('labels a normal winter day', () => {
+    expect(barSession(et('2026-12-28T04:00', 5))).toBe('pre')
+    expect(barSession(et('2026-12-28T09:25', 5))).toBe('pre')
+    expect(barSession(et('2026-12-28T09:30', 5))).toBe('regular')
+    expect(barSession(et('2026-12-28T15:55', 5))).toBe('regular')
+    expect(barSession(et('2026-12-28T16:00', 5))).toBe('after')
+    expect(barSession(et('2026-12-28T19:55', 5))).toBe('after')
+    expect(barSession(et('2026-12-28T20:00', 5))).toBeNull()
+    expect(barSession(et('2026-12-28T03:55', 5))).toBeNull()
+  })
+  it('handles daylight time', () => {
+    expect(barSession(et('2026-07-15T16:05', 4))).toBe('after')
+    expect(barSession(et('2026-07-15T09:30', 4))).toBe('regular')
+  })
+  it('moves after-hours to 1:00–5:00pm on an early close (day after Thanksgiving 2026)', () => {
+    expect(barSession(et('2026-11-27T12:55', 5))).toBe('regular')
+    expect(barSession(et('2026-11-27T13:00', 5))).toBe('after')
+    expect(barSession(et('2026-11-27T16:55', 5))).toBe('after')
+    expect(barSession(et('2026-11-27T17:00', 5))).toBeNull()
+  })
+  it('weekend and holidays have no session', () => {
+    expect(barSession(et('2026-12-26T10:00', 5))).toBeNull()   // Saturday
+    expect(barSession(et('2026-12-25T10:00', 5))).toBeNull()   // Christmas
+    expect(barSession(null)).toBeNull()
   })
 })

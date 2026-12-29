@@ -1,10 +1,12 @@
 import { useMemo, useState, useRef, useEffect, useId } from 'react'
-import { calcSMC, fibKeyLevels } from '../utils/indicators'
-import { chartPullback, findConfluenceSpots, activeFvgs, pressureHeat, heatHighlights } from '../utils/chartSetups'
+import { calcSMC, fibKeyLevels, calcMACDSeries } from '../utils/indicators'
+import { chartPullback, findConfluenceSpots, pressureHeat, heatHighlights } from '../utils/chartSetups'
+import { detectZones, powerCandles, zoneLabel, tfTag } from '../utils/majorZones'
+import { entryBias, entryBiasText } from '../utils/entryBias'
 import { useEmaNames } from '../utils/emaNames'
 import { FAST_EMA } from '../utils/fastEma'
 import { withEmaWarmup } from '../utils/emaWarmup'
-import { getMarketSession } from '../utils/marketHours'
+import { getMarketSession, barSession } from '../utils/marketHours'
 import './PriceChart.css'
 
 // SVG layout constants
@@ -15,9 +17,12 @@ const GAP   = 10    // gap between price and volume
 const RSI_H   = 50
 const RSI_GAP = 6
 const RSI_Y   = PH + GAP + VH + RSI_GAP
-const TOTAL   = RSI_Y + RSI_H + 24
+const MACD_GAP = 6
+const MACD_H   = 58
+const MACD_Y   = RSI_Y + RSI_H + MACD_GAP
+// SVG height depends on whether the MACD panel is shown (see panelBottom in the component)
 // Right side, left → right: price axis column (AXW), buy/sell heat strip (HEAT_COL), volume profile (PROF_COL)
-const AXW      = 64            // right price-axis column width
+const AXW      = 82            // right price-axis column width (price, EMA and level tags)
 const HEAT_COL = 20            // buy/sell pressure heat strip, right next to the volume profile
 const PROF_COL = 78            // volume-profile column width
 const PL = 44, PR = AXW + HEAT_COL + PROF_COL, PT = 8
@@ -286,7 +291,7 @@ function PBStat({ label, value, color }) {
   )
 }
 
-function ChartPlaybook({ timeframe, closes, highs, lows, bos, choch, reversals }) {
+function ChartPlaybook({ timeframe, closes, highs, lows, opens, volumes, bos, choch, reversals, zoneMap }) {
   if (!closes || closes.length < 30) return null
   const n   = closes.length
   const px  = closes[n - 1]
@@ -313,6 +318,24 @@ function ChartPlaybook({ timeframe, closes, highs, lows, bos, choch, reversals }
   const lastEvt = evts[0] ?? null
   const evtArrow = e => e.kind === 'bull' ? '↑' : '↓'
 
+  // ── Entry bias — EMA 8 side + MACD + room between the buy / sell zones + power candles ──
+  // 4H follows the 4H EMA 8 rule: 2 CLOSED bars (the forming bar is left out while the market is open)
+  const bias = (() => {
+    const closedOnly = timeframe === '4H' && getMarketSession().session === 'open'
+    const end = closedOnly ? n - 1 : n
+    const e8s  = calcEMA(closes, FAST_EMA).slice(0, end)
+    const md   = calcMACDSeries(closes)
+    const pw   = powerCandles({ opens, highs, lows, closes, volumes })
+    let powerDir = null
+    for (let i = end - 1; i >= Math.max(0, end - 3); i--) if (pw.has(i)) { powerDir = pw.get(i); break }
+    return entryBias({
+      closes: closes.slice(0, end), ema8: e8s, hist: md.hist[end - 1], prevHist: md.hist[end - 2],
+      zoneMap, powerDir, needCloses: timeframe === '4H' ? 2 : 1,
+    })
+  })()
+  const biasCol = !bias ? 'var(--text-muted)' : bias.side === 'LONG' ? 'var(--clr-bull)' : bias.side === 'SHORT' ? 'var(--clr-bear)' : 'var(--clr-warn)'
+  const biasStat = <PBStat label="ENTRY BIAS" value={entryBiasText(bias)} color={biasCol} />
+
   const title = { W: 'WEEKLY', D: 'DAILY', '4H': '4-HOUR', '1H': '1-HOUR', '15M': '15-MIN', '5M': '5-MIN' }[timeframe] ?? timeframe
 
   let look, body
@@ -321,6 +344,7 @@ function ChartPlaybook({ timeframe, closes, highs, lows, bos, choch, reversals }
     const hi = Math.max(...highs.slice(-30))
     const lo = Math.min(...lows.slice(-30))
     body = <>
+      {biasStat}
       <PBStat label="HTF TREND" value={trend.t} color={trend.c} />
       {lastEvt && <PBStat label="LAST STRUCTURE" value={`${lastEvt.type} ${evtArrow(lastEvt)} $${pf(lastEvt.level)}`} color={lastEvt.type === 'CHoCH' ? 'var(--clr-warn)' : trend.c} />}
       <PBStat label="REVERSAL ZONE" value={`$${pf(lo)} – $${pf(hi)}`} />
@@ -329,6 +353,7 @@ function ChartPlaybook({ timeframe, closes, highs, lows, bos, choch, reversals }
     look = 'price above or below the 200-day & 65-day MAs'
     const a200 = px > e200, a65 = px > e65
     body = <>
+      {biasStat}
       <PBStat label="200 MA" value={`$${pf(e200)} · ${a200 ? 'ABOVE ✓' : 'BELOW ✗'}`} color={a200 ? 'var(--clr-bull)' : 'var(--clr-bear)'} />
       <PBStat label="65 MA" value={`$${pf(e65)} · ${a65 ? 'ABOVE ✓' : 'BELOW ✗'}`} color={a65 ? 'var(--clr-bull)' : 'var(--clr-bear)'} />
     </>
@@ -336,6 +361,7 @@ function ChartPlaybook({ timeframe, closes, highs, lows, bos, choch, reversals }
     look = 'current trend + market structure (tops & bottoms)'
     const intact = lastEvt ? lastEvt.type === 'BOS' : null
     body = <>
+      {biasStat}
       <PBStat label="TREND" value={trend.t} color={trend.c} />
       {lastEvt
         ? <PBStat label="STRUCTURE" value={`last break ${lastEvt.type} ${evtArrow(lastEvt)} $${pf(lastEvt.level)} — ${intact ? 'trend intact ✓' : 'trend flipped ⚠'}`} color={intact ? 'var(--clr-bull)' : 'var(--clr-warn)'} />
@@ -347,19 +373,24 @@ function ChartPlaybook({ timeframe, closes, highs, lows, bos, choch, reversals }
     const mo = rsi != null && rsiPrev != null ? (rsi > rsiPrev ? 'RISING' : rsi < rsiPrev ? 'FALLING' : 'FLAT') : '—'
     const rej = (reversals ?? []).filter(r => r.candles === 1).slice(-3)
     body = <>
+      {biasStat}
       <PBStat label="MOMENTUM" value={`RSI ${rsi != null ? Math.round(rsi) : '—'} · ${mo}`} color={mo === 'RISING' ? 'var(--clr-bull)' : mo === 'FALLING' ? 'var(--clr-bear)' : 'var(--clr-warn)'} />
       <PBStat label="REJECTIONS" value={rej.length ? rej.map(r => r.label).join('  ') : 'none in view'} color={rej.length ? 'var(--accent)' : 'var(--text-muted)'} />
     </>
   } else if (timeframe === '5M') {
     look = 'your entry trigger'
     const aboveE5 = px > e5
+    // Trigger level: EMA 8, or the Zone 1 on the side you'd buy / sell from
+    const z = aboveE5 ? zoneMap?.down?.[0] : zoneMap?.up?.[0]
+    const zTxt = z ? ` or ${aboveE5 ? 'BUY' : 'SELL'} Z1 $${pf(aboveE5 ? z.top : z.bot)}` : ''
     body = <>
-      <PBStat label="ENTRY BIAS" value={aboveE5 ? 'above EMA8 — long side' : 'below EMA8 — short side'} color={aboveE5 ? 'var(--clr-bull)' : 'var(--clr-bear)'} />
-      <PBStat label="TRIGGER" value={`watch a 5M rejection ${aboveE5 ? 'off support' : 'off resistance'} to pull the trigger`} />
+      {biasStat}
+      <PBStat label="TRIGGER" value={`5M rejection ${aboveE5 ? 'off' : 'under'} EMA 8 $${pf(e5)}${zTxt}`} />
     </>
   } else {
     look = 'trend + structure'
     body = <>
+      {biasStat}
       <PBStat label="TREND" value={trend.t} color={trend.c} />
       {lastEvt && <PBStat label="STRUCTURE" value={`${lastEvt.type} ${evtArrow(lastEvt)} $${pf(lastEvt.level)}`} color={lastEvt.type === 'CHoCH' ? 'var(--clr-warn)' : trend.c} />}
     </>
@@ -380,6 +411,8 @@ export default function PriceChart({
   closes, highs, lows, opens, volumes, timestamps,
   orbHigh, orbLow, fibLevels, title, timeframe = 'D',
   showPreMarket = false,
+  showAfterHours = false,  // after-hours bars (close → close+4h) are in the data and should be marked
+  sessionClose = null,     // { day, close } — official regular-session close from the daily bar
   volumeProfile = null,   // shared profile (same as Volume Profile card / Brief / Exit Plan)
   prevDayClose = null,
   swingTargets = [],
@@ -395,6 +428,7 @@ export default function PriceChart({
   verdict = null,
   flowSentiment = null,
   gapClass = null,
+  zoneMap = null,          // multi-timeframe buy / sell zones (Zone 1 / Zone 2 each side), same on every TF
 }) {
   const emaNames = useEmaNames()
   const priceClipId = `pc-clip-${useId().replace(/:/g, '')}`   // keeps EMA lines inside the price area
@@ -421,6 +455,7 @@ export default function PriceChart({
   })
   const [showFib,       setShowFib]       = useState(true)     // Fibonacci levels
   const [showRSI,         setShowRSI]         = useState(true)     // RSI sub-panel
+  const [showMACD,        setShowMACD]        = useState(true)     // MACD sub-panel (under the RSI)
   const [showAllPatterns, setShowAllPatterns] = useState(true)     // all patterns vs. ≥75% win-rate only
   const [useHA,         setUseHA]         = useState(true)   // Heikin-Ashi candles by default (display only)
   const [anchoredVwaps, setAnchoredVwaps] = useState([])  // [{anchorIdx, color, label}]
@@ -429,7 +464,8 @@ export default function PriceChart({
   const [showOBs,       setShowOBs]       = useState(false)
   const [showDepth,     setShowDepth]     = useState(true)    // pullback-depth strip + entry-zone band
   const [showSpots,     setShowSpots]     = useState(true)    // A+ confluence markers
-  const [showFVG,       setShowFVG]       = useState(true)    // open fair value gaps
+  const [showZones,     setShowZones]     = useState(true)    // major buy / sell zones (replaces fair value gaps)
+  const [showPower,     setShowPower]     = useState(true)    // power candles — the big pushes, filled + glow
   const [showTools,     setShowTools]     = useState(false)
   const toolsRef = useRef(null)
   // Chart tools panel: Escape or a click anywhere outside it closes the panel
@@ -444,6 +480,18 @@ export default function PriceChart({
       document.removeEventListener('mousedown', onDown)
     }
   }, [showTools])
+
+  // Bottom of the lowest sub-panel; the date axis sits under it
+  const panelBottom = showMACD ? MACD_Y + MACD_H : RSI_Y + RSI_H
+  const TOTAL_H     = panelBottom + 24
+  // MACD 12·26·9 on real closes over the full history (sliced to the view when drawn)
+  const macdAll = useMemo(() => calcMACDSeries(closes ?? []), [closes])
+
+  // This timeframe's own buy / sell zones + power candles — real OHLC over the full history
+  const ownZones = useMemo(() => detectZones({ opens, highs, lows, closes, volumes, timestamps }, timeframe),
+    [opens, highs, lows, closes, volumes, timestamps, timeframe])
+  const powerMap = useMemo(() => powerCandles({ opens, highs, lows, closes, volumes }),
+    [opens, highs, lows, closes, volumes])
 
   const svgRef         = useRef(null)
   const userClosedRSI  = useRef(false)
@@ -610,32 +658,31 @@ export default function PriceChart({
     // Minimum pixel gap between label centers (prevents stacking at any zoom level)
     const MIN_LABEL_PX = 54
 
-    // Pre-market bar detection — used for visual overlays and dimming
-    const preMarketSet = new Set()
-    const sessionOpens = []  // first regular-session bar per day (9:30 AM ET)
+    // Extended-hours bar detection — used for overlays, dimming and session-correct levels.
+    // Session per bar from marketHours.barSession (DST + early-close aware).
+    const preMarketSet  = new Set()
+    const afterHoursSet = new Set()
+    const sessionOpens  = []  // first regular-session bar per day (9:30 AM ET)
+    const sessionCloses = []  // first after-hours bar per day (the closing bell)
     if (isIntraday) {
-      const etFmt = new Intl.DateTimeFormat('en-US', {
-        hour: '2-digit', minute: '2-digit', hour12: false,
-        timeZone: 'America/New_York',
-      })
-      let prevDayKey = null, sessionOpenFound = false
+      let prevDayKey = null, sessionOpenFound = false, closeFound = false
       ts.forEach((t, i) => {
         if (!t) return
-        const parts = etFmt.formatToParts(new Date(t * 1000))
-        const rawH  = parseInt(parts.find(p => p.type === 'hour').value, 10)
-        const m     = parseInt(parts.find(p => p.type === 'minute').value, 10)
-        const etH   = rawH === 24 ? 0 : rawH
-        const etMin = etH * 60 + m
-        const dk    = new Date(t * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' })
-        if (dk !== prevDayKey) { prevDayKey = dk; sessionOpenFound = false }
-        if (etMin < 570) {
+        const dk  = new Date(t * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' })
+        if (dk !== prevDayKey) { prevDayKey = dk; sessionOpenFound = false; closeFound = false }
+        const ses = barSession(t)
+        if (ses === 'pre') {
           preMarketSet.add(i)
+        } else if (ses === 'after') {
+          afterHoursSet.add(i)
+          if (!closeFound) { sessionCloses.push({ i, x: xOf(i) }); closeFound = true }
         } else if (!sessionOpenFound) {
           sessionOpens.push({ i, x: xOf(i) })
           sessionOpenFound = true
         }
       })
     }
+    const isExtBar = i => preMarketSet.has(i) || afterHoursSet.has(i)
 
     // Build raw candidate labels, then filter to MIN_LABEL_PX spacing
     const xLabelCandidates = []
@@ -678,7 +725,7 @@ export default function PriceChart({
         const etH    = rawH === 24 ? 0 : rawH
         const etMin  = etH * 60 + m
         const minMn  = hasPre ? 240 : 570
-        if (etMin < minMn || etMin >= 960) return
+        if (etMin < minMn || etMin >= (afterHoursSet.size ? 1200 : 960)) return
         const dk     = d.toLocaleDateString('en-US', { timeZone: 'America/New_York' })
         const hKey   = `${dk}-${etH}`
         const newDay = dk !== lastDayKey
@@ -763,6 +810,7 @@ export default function PriceChart({
           const dk = new Date(ts[i] * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' })
           if (dk !== lastDayKey) { cumTPV = 0; cumVol = 0; lastDayKey = dk }
         }
+        if (afterHoursSet.has(i)) { vwapArr[i] = null; continue }   // VWAP stops at the closing bell
         const tp = (highs[s + i] + lows[s + i] + closes[s + i]) / 3   // real OHLC, not HA
         cumTPV += tp * (v[i] || 0)
         cumVol += v[i] || 0
@@ -1130,7 +1178,10 @@ export default function PriceChart({
       })
       const days = Object.keys(dayGroups)
       if (days.length >= 2) {
-        const prevIdxs = dayGroups[days[days.length - 2]]
+        // Regular session only — pre-market / after-hours prints are not the prior day's high / low
+        const allPrev  = dayGroups[days[days.length - 2]]
+        const regPrev  = allPrev.filter(i => !isExtBar(i))
+        const prevIdxs = regPrev.length ? regPrev : allPrev
         const pdh = Math.max(...prevIdxs.map(i => highs[s + i]))   // real high, not HA
         const pdl = Math.min(...prevIdxs.map(i => lows[s + i]))    // real low, not HA
         if (pdh > priceMin && pdh < priceMax) prevDayH = pdh
@@ -1222,15 +1273,23 @@ export default function PriceChart({
     }
 
     // ── Pre-market High / Low (only when pre-market bars are visible) ─────────
-    let pmHigh = null, pmLow = null
-    if (preMarketSet.size > 0) {
-      for (const i of preMarketSet) {
-        if (i >= 0 && i < nb) {
-          if (pmHigh == null || h[i] > pmHigh) pmHigh = h[i]
-          if (pmLow  == null || l[i] < pmLow)  pmLow  = l[i]
-        }
+    // Latest session only (a 5-day 15M view would otherwise mix several days)
+    const latestHL = set => {
+      if (!set.size) return [null, null]
+      const idx = [...set].filter(i => i >= 0 && i < nb).sort((a, b) => a - b)
+      if (!idx.length) return [null, null]
+      const dk = i => new Date(ts[i] * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' })
+      const day = dk(idx[idx.length - 1])
+      let hi = null, lo = null
+      for (const i of idx) {
+        if (dk(i) !== day) continue
+        if (hi == null || h[i] > hi) hi = h[i]
+        if (lo == null || l[i] < lo) lo = l[i]
       }
+      return [hi, lo]
     }
+    const [pmHigh, pmLow] = latestHL(preMarketSet)
+    const [ahHigh, ahLow] = latestHL(afterHoursSet)
 
     // ── Order Blocks (SMC completion) ─────────────────────────────────────────
     // Bullish OB: last bearish candle before a strong bullish impulse (≥1.5× avg range)
@@ -1444,6 +1503,7 @@ export default function PriceChart({
       volSpikes, prevDayH, prevDayL, vwapCrosses,
       goldDeathCrosses, trendState,
       preMarketSet, sessionOpens, rsiArr, srZones, atr14, pmHigh, pmLow,
+      afterHoursSet, sessionCloses, ahHigh, ahLow,
       orderBlocks, rsiDivs, rsLinePoints, confluenceZones, anchoredVwapLines,
       compareSegments, compareDir }
   }, [closes, highs, lows, opens, volumes, timestamps, barCount, panOffset, timeframe, useHA, spyCloses, anchoredVwaps, compareCloses])
@@ -1475,7 +1535,7 @@ export default function PriceChart({
     if (!rect) return null
     return {
       x: (e.clientX - rect.left) * (VW / rect.width),
-      y: (e.clientY - rect.top)  * (TOTAL / rect.height),
+      y: (e.clientY - rect.top)  * (TOTAL_H / rect.height),
     }
   }
 
@@ -1560,7 +1620,7 @@ export default function PriceChart({
     }
 
     const sx = (e.clientX - rect.left) * (VW / rect.width)
-    const sy = (e.clientY - rect.top)  * (TOTAL / rect.height)
+    const sy = (e.clientY - rect.top)  * (TOTAL_H / rect.height)
 
     if (sx >= PL && sx <= VW - PR && sy >= PT && sy <= PH) {
       const raw = (sx - PL) / d.pw * d.totalSlots - 0.5
@@ -1655,7 +1715,8 @@ export default function PriceChart({
     volAvgPoints, ema5Crosses,
     volSpikes, prevDayH, prevDayL, vwapCrosses,
     goldDeathCrosses, trendState,
-    preMarketSet, sessionOpens, rsiArr, srZones, atr14, pmHigh, pmLow,
+    preMarketSet, sessionOpens, rsiArr, atr14, pmHigh, pmLow,
+    afterHoursSet, sessionCloses, ahHigh, ahLow,
     orderBlocks, rsiDivs, rsLinePoints, confluenceZones, anchoredVwapLines,
     compareSegments, compareDir, candleC, candleH, candleL, candleO } = d
 
@@ -1676,7 +1737,18 @@ export default function PriceChart({
     : (closes.length >= 2 ? closes[closes.length - 2] : null)
   const chgLabel   = timeframe === 'W' ? 'Week chg' : 'Day chg'
   const chgTitle   = timeframe === 'W' ? "Change vs the prior week's close" : 'Change vs the prior session close'
-  const dayChange  = topBase ? ((topClose - topBase) / topBase * 100) : 0
+  // After-hours: the day change stays the regular session's (4:00 PM close vs prior close);
+  // the move since the close is shown separately as "AH ±x%", like a broker quote.
+  const ahNow = (() => {
+    if (!showAfterHours || !timestamps?.length || barSession(timestamps[timestamps.length - 1]) !== 'after') return null
+    let k = timestamps.length - 1
+    while (k >= 0 && barSession(timestamps[k]) === 'after') k--
+    // Official close (daily bar) when it is for the same day; else the last regular intraday bar
+    const ahDay = new Date(timestamps[timestamps.length - 1] * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' })
+    const regClose = sessionClose?.day === ahDay && sessionClose.close != null ? sessionClose.close : (k >= 0 ? closes[k] : null)
+    return regClose ? { regClose, pct: (topClose - regClose) / regClose * 100 } : null
+  })()
+  const dayChange  = topBase ? (((ahNow ? ahNow.regClose : topClose) - topBase) / topBase * 100) : 0
   const priceColor = dayChange >= 0 ? '#00c77a' : '#ff4d4d'
   const lastCloseY = yOf(lastClose)
   const lastBarX   = xOf(nb - 1)
@@ -1708,7 +1780,7 @@ export default function PriceChart({
     .filter(l => l.price > d.priceMin && l.price < d.priceMax)
     .map(l => ({ label: `Fib ${l.label}`, p: l.price, y: yOf(l.price) }))
 
-  const { bos, choch, sweeps, fvgs } = smcData ?? { bos: [], choch: [], sweeps: [], fvgs: [] }
+  const { bos, choch, sweeps } = smcData ?? { bos: [], choch: [], sweeps: [] }
   const showSMC = ['4H', '1H', '15M', '5M'].includes(timeframe)
   const isLive   = panOffset === 0
 
@@ -1737,7 +1809,32 @@ export default function PriceChart({
       levels, atr: atr14,
     }).slice(-4)
   })() : []
-  const openFvgs = showFVG ? activeFvgs(fvgs, d.priceMin, d.priceMax) : []
+  // ── Major buy / sell zones ───────────────────────────────────────────────────
+  // Zone 1 / Zone 2 targets come from the W / D / 4H / 1H map (App) and are the same on every chart.
+  // This timeframe's own zones are drawn faintly, only where no target zone already sits.
+  const ZONE_COL  = { sell: '#fb7185', buy: '#2dd4bf' }
+  const ZONE_FILL = { sell: '#1a0509', buy: '#02130f' }
+  const zoneX0 = t => {   // x of the zone's base candle, or the left edge when it is older than the view
+    if (t == null || !ts.length || t <= ts[0]) return PL
+    let lo = 0, hi = nb - 1
+    while (lo < hi) { const m = (lo + hi) >> 1; if (ts[m] >= t) hi = m; else lo = m + 1 }
+    return Math.max(PL, xOf(lo) - bw / 2)
+  }
+  const targetZones = showZones && zoneMap
+    ? [...zoneMap.up, ...zoneMap.down].map(z => ({
+        ...z, col: ZONE_COL[z.kind], label: zoneLabel(z), edgePx: z.kind === 'sell' ? z.bot : z.top,
+        vis: z.top > d.priceMin && z.bot < d.priceMax, x0: zoneX0(z.t),
+      }))
+    : []
+  const ownZonesVis = (() => {
+    if (!showZones) return []
+    const px = closes[closes.length - 1]
+    const free = ownZones.filter(z => z.top > d.priceMin && z.bot < d.priceMax
+      && !targetZones.some(t => t.bot < z.top && z.bot < t.top))
+    const near = kind => free.filter(z => z.kind === kind)
+      .sort((a, b) => Math.abs((a.top + a.bot) / 2 - px) - Math.abs((b.top + b.bot) / 2 - px)).slice(0, 2)
+    return [...near('sell'), ...near('buy')]
+  })()
 
   // OHLCV display — uses hovered bar when crosshair is active, otherwise the last visible bar
   const dispO    = hov ? hov.o : opens[endIdx - 1]
@@ -1778,9 +1875,7 @@ export default function PriceChart({
     // P3 — GEX options levels
     ;[gammaFlip, callWall, putWall, maxPain].forEach(p => { if (p != null) tryAdd(yOf(p)) })
     // P4 — Prior-day / pre-market levels
-    ;[prevDayH, prevDayL, pmHigh, pmLow].forEach(p => { if (p != null) tryAdd(yOf(p)) })
-    // P5 — S/R zones
-    srZones.forEach(z => tryAdd(yOf(z.price)))
+    ;[prevDayH, prevDayL, pmHigh, pmLow, ahHigh, ahLow].forEach(p => { if (p != null) tryAdd(yOf(p)) })
     // P6 — Fibonacci retracements
     fibLines.forEach(f => tryAdd(f.y))
     // P7 — Confluence zone markers
@@ -1795,8 +1890,6 @@ export default function PriceChart({
   // ORH/ORL, T1–T5, PDH/PDL, PMH/PML and NEXT WALL pills share one column at the right edge.
   // Lines stay at their true price; only the pills are spread apart so they never stack.
   // A short leader connects a nudged pill back to its line.
-  const LANE_W = 74, LANE_H = 12, LANE_GAP = 2
-  const LANE_X = VW - PR - LANE_W - 2
   const nextWall = (() => {
     if (!volumeProfile?.profile?.length) return null
     const curPx = closes[closes.length - 1] ?? 0
@@ -1812,7 +1905,6 @@ export default function PriceChart({
   // Targets beyond the visible range are listed in one edge pill (▲ above / ▼ below).
   const TGT_COLORS = ['#10b981', '#34d399', '#6ee7b7', '#a7f3d0', '#86efac']
   const TGT_MERGE_PX = 10
-  const tgtX0 = PL + (AX_X - PL) * 0.6   // target lines cover only the right side of the chart
   const targetInfo = (() => {
     const all = (swingTargets ?? []).slice(0, 5)
       .map((px, idx) => ({ px, idx }))
@@ -1844,40 +1936,58 @@ export default function PriceChart({
     const edge = (items, dir) => items.length ? { items, dir, text: `${dir === 'up' ? '▲' : '▼'} ${label(items)}`, tip: tip(items), col: TGT_COLORS[Math.min(...items.map(t => t.idx))] } : null
     return { groups: out, above: edge(above, 'up'), below: edge(below, 'down') }
   })()
-  const pillW = (text, fs) => Math.max(LANE_W, Math.round(text.length * fs * 0.6 + 12))
-
-  const laneLabels = (() => {
-    const req = []
-    const inRange = px => px != null && px > d.priceMin && px < d.priceMax
-    if (inRange(orbHigh)) req.push({ key: 'orh', y: yOf(orbHigh), text: `ORH  $${fmtPx(orbHigh)}`, col: '#f59e0b', fill: '#120d00', fs: 8, fw: 900, op: 1 })
-    if (inRange(orbLow))  req.push({ key: 'orl', y: yOf(orbLow),  text: `ORL  $${fmtPx(orbLow)}`,  col: '#f59e0b', fill: '#120d00', fs: 8, fw: 900, op: 1 })
-    targetInfo.groups.forEach(g => {
-      const i = g.lead.idx
-      req.push({ key: `t${i}`, y: g.y, text: g.text, tip: g.tip, col: g.col, fill: '#020d06',
-        fs: i === 0 ? 8 : 7.5, fw: i === 0 ? 900 : 800, op: i === 0 ? 0.95 : i === 1 ? 0.88 : 0.78 })
-    })
-    if (targetInfo.above) req.push({ key: 't-up', y: PT, text: targetInfo.above.text, tip: targetInfo.above.tip, col: targetInfo.above.col, fill: '#020d06', fs: 7.5, fw: 800, op: 0.85, edge: true })
-    if (targetInfo.below) req.push({ key: 't-dn', y: PH, text: targetInfo.below.text, tip: targetInfo.below.tip, col: targetInfo.below.col, fill: '#020d06', fs: 7.5, fw: 800, op: 0.85, edge: true })
-    const ref = (px, key, text, col, show = true) => {
-      if (!show || px == null) return
-      const y = yOf(px)
-      if (y < PT || y > PH || !labelGuard(y)) return
-      req.push({ key, y, text, col, fill: '#050b16', fs: 7, fw: 700, op: 0.8 })
+  // ── Level tags on the price axis ─────────────────────────────────────────────
+  // Targets, zones, walls, PDH/PDL, ORH/ORL, PMH/PML and options levels no longer draw full-width
+  // lines + pills over the candles. The chart keeps a short stub right of the last candle and the
+  // label sits on the price axis at that price, stacked around the live price tag.
+  // prio: lower = more important. When the axis runs out of room the least important go first.
+  const railLevels = (() => {
+    const out = []
+    const inRange = px => px != null && isFinite(px) && px > d.priceMin && px < d.priceMax
+    const add = (key, px, label, col, prio, extra = {}) => {
+      if (inRange(px)) out.push({ key, px, y: yOf(px), label, val: fmtPx(px), col, prio, ...extra })
     }
-    ref(prevDayH, 'pdh', `PDH  $${fmtPx(prevDayH)}`, '#f97316')
-    ref(prevDayL, 'pdl', `PDL  $${fmtPx(prevDayL)}`, '#38bdf8')
-    ref(pmHigh, 'pmh', `PMH  $${fmtPx(pmHigh)}`, '#60a5fa', showPreMarket && inRange(pmHigh))
-    ref(pmLow,  'pml', `PML  $${fmtPx(pmLow)}`,  '#93c5fd', showPreMarket && inRange(pmLow))
-    if (nextWall) req.push({ key: 'wall', y: nextWall.y, text: `WALL  $${fmtPx(nextWall.price)}`, col: '#22a6c4', fill: '#020c18', fs: 7, fw: 900, op: 0.85 })
-    // Spread: top-down push, then bottom-up pull so the stack stays inside the price area
-    const out = req.sort((a, b) => a.y - b.y).map(r => ({ ...r, ly: r.y }))
-    const step = LANE_H + LANE_GAP, lo = PT + LANE_H / 2 + 1, hi = PH - LANE_H / 2 - 1
-    out.forEach((r, i) => { r.ly = Math.max(r.ly, lo, i ? out[i - 1].ly + step : lo) })
-    for (let i = out.length - 1; i >= 0; i--) out[i].ly = Math.min(out[i].ly, i < out.length - 1 ? out[i + 1].ly - step : hi)
+    const edge = (key, up, label, px, col, prio, extra = {}) =>
+      out.push({ key, px, y: up ? PT : PH, edge: up ? 'up' : 'down', label: `${up ? '▲' : '▼'} ${label}`, val: fmtPx(px), col, prio, ...extra })
+    // ORH / ORL keep their full-width lines (entry trigger) — only the label moves
+    add('orh', orbHigh, 'ORH', '#f59e0b', 1, { stub: false })
+    add('orl', orbLow,  'ORL', '#f59e0b', 1, { stub: false })
+    targetZones.forEach(z => {
+      const sell = z.kind === 'sell', prio = z.rank === 1 ? 1 : 4
+      const name = `${sell ? 'SELL' : 'BUY'} Z${z.rank}`
+      const tip  = `${z.label} (${tfTag(z)})\n$${fmtPx(z.bot)} – $${fmtPx(z.top)}${z.inside ? '\nPrice is inside this zone now' : ''}`
+      const extra = { tip, stub: false }   // the zone band already marks the level
+      if (inRange(z.edgePx)) add(`z-${z.id}`, z.edgePx, z.inside ? `IN ${name}` : name, z.col, prio, { ...extra, val: z.inside ? '' : fmtPx(z.edgePx) })
+      else edge(`z-${z.id}`, sell, name, z.edgePx, z.col, prio, extra)
+    })
+    const tName = items => {
+      const s2 = [...items].sort((a, b) => a.idx - b.idx), f = s2[0].idx + 1, l = s2[s2.length - 1].idx + 1
+      return s2.length === 1 ? `T${f}` : s2.length === 2 ? `T${f}·T${l}` : `T${f}–T${l}`
+    }
+    targetInfo.groups.forEach(g => add(`t${g.lead.idx}`, g.lead.px, tName(g.items), g.col, g.lead.idx === 0 ? 2 : 4,
+      { tip: g.tip, stubYs: g.items.map(t => t.y) }))
+    if (targetInfo.above) edge('t-up', true,  tName(targetInfo.above.items), Math.min(...targetInfo.above.items.map(t => t.px)), targetInfo.above.col, 4, { tip: targetInfo.above.tip })
+    if (targetInfo.below) edge('t-dn', false, tName(targetInfo.below.items), Math.max(...targetInfo.below.items.map(t => t.px)), targetInfo.below.col, 4, { tip: targetInfo.below.tip })
+    add('pdh', prevDayH, 'PDH', '#f97316', 2)
+    add('pdl', prevDayL, 'PDL', '#38bdf8', 2)
+    if (nextWall) add('wall', nextWall.price, 'WALL', '#22a6c4', 4, { tip: 'Next high-volume node above price' })
+    add('gflip', gammaFlip, 'γ FLIP',  '#f59e0b', 5, { tip: 'Gamma flip (options)' })
+    add('cwall', callWall,  'C WALL',  '#ef4444', 5, { tip: 'Call wall (options)' })
+    add('pwall', putWall,   'P WALL',  '#10b981', 5, { tip: 'Put wall (options)' })
+    add('mpain', maxPain,   'MAX PAIN', '#a855f7', 5, { tip: 'Max pain (options)' })
+    if (showPreMarket) {
+      add('pmh', pmHigh, 'PMH', '#60a5fa', 4, { tip: 'Pre-market high (latest session)' })
+      add('pml', pmLow,  'PML', '#93c5fd', 4, { tip: 'Pre-market low (latest session)' })
+    }
+    if (showAfterHours) {
+      add('ahh', ahHigh, 'AHH', '#a78bfa', 4, { tip: 'After-hours high (latest session)' })
+      add('ahl', ahLow,  'AHL', '#c4b5fd', 4, { tip: 'After-hours low (latest session)' })
+    }
     return out
   })()
-  // Left edge of the widest lane pill — other in-chart pills clamp before it
-  const laneLeft = Math.min(LANE_X, ...laneLabels.map(r => LANE_X + LANE_W - pillW(r.text, r.fs)))
+  // Stubs start just right of the last candle (in the empty space before the axis)
+  const stubX0 = Math.min(AX_X - 18, isLive ? xOf(nb - 1) + bw / 2 + 4 : AX_X - 30)
+  const laneLeft = AX_X - 4   // in-chart pills clamp before the axis
 
   return (
     <div className="pc-wrap" style={{ position: 'relative' }}>
@@ -1888,9 +1998,12 @@ export default function PriceChart({
         closes={closes}
         highs={highs}
         lows={lows}
+        opens={opens}
+        volumes={volumes}
         bos={bos}
         choch={choch}
         reversals={reversals}
+        zoneMap={zoneMap}
       />
 
       {/* ── Command Bar ── single row replacing topbar + OHLCV */}
@@ -1903,6 +2016,11 @@ export default function PriceChart({
               border: '1px solid #1e3a5f', borderRadius: 3, padding: '1px 4px', marginLeft: 4,
               letterSpacing: '0.4px', verticalAlign: 'middle' }}>PRE</span>
           )}
+          {ahNow && (
+            <span style={{ fontSize: 9, fontWeight: 800, color: '#a78bfa', background: '#160d2e',
+              border: '1px solid #3b2a6b', borderRadius: 3, padding: '1px 4px', marginLeft: 4,
+              letterSpacing: '0.4px', verticalAlign: 'middle' }}>AFTER HOURS</span>
+          )}
         </span>
 
         <span className="pc-price" style={{ color: priceColor }}>${fmtPx(topClose)}</span>
@@ -1912,6 +2030,14 @@ export default function PriceChart({
             : chgTitle}>
           {dayChange >= 0 ? '+' : ''}{dayChange.toFixed(2)}%
         </span>
+        {ahNow && (
+          <span title={`After-hours move since the $${fmtPx(ahNow.regClose)} close`} style={{
+            fontSize: 11, fontWeight: 800, fontFamily: 'monospace', borderRadius: 4, padding: '1px 6px',
+            color: ahNow.pct >= 0 ? '#00c77a' : '#ff4d4d', background: '#120a24', border: '1px solid #3b2a6b',
+          }}>
+            <span style={{ color: '#a78bfa', marginRight: 4 }}>AH</span>{ahNow.pct >= 0 ? '+' : ''}{ahNow.pct.toFixed(2)}%
+          </span>
+        )}
 
         {/* Trend verdict — EMA alignment strength + golden/death cross (moved up from the chart corner) */}
         <div title={`EMA stack alignment: ${trendState.alignScore} of 4 pairs in bullish order (8>15, 15>30, 30>65, 65>200)`}
@@ -2067,6 +2193,12 @@ export default function PriceChart({
                 color: showRSI ? '#60a5fa' : '#3a5a7a',
                 borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
               }}>RSI</button>
+              <button title="Toggle MACD sub-panel (12·26·9)" onClick={() => setShowMACD(v => !v)} style={{
+                background: showMACD ? '#04101a' : 'transparent',
+                border: `1px solid ${showMACD ? '#38bdf8' : '#1e2d45'}`,
+                color: showMACD ? '#38bdf8' : '#3a5a7a',
+                borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+              }}>MACD</button>
               <button title={useHA ? 'Heikin-Ashi active — click for OHLC' : 'OHLC active — click for Heikin-Ashi'}
                 onClick={() => setUseHA(v => !v)} style={{
                   background: useHA ? '#0a0a1e' : 'transparent',
@@ -2121,12 +2253,18 @@ export default function PriceChart({
                 color: showSpots ? '#fbbf24' : '#3a5a7a',
                 borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
               }}>A+</button>
-              <button title="Open fair value gaps (on/off)" onClick={() => setShowFVG(v => !v)} style={{
-                background: showFVG ? '#03130f' : 'transparent',
-                border: `1px solid ${showFVG ? '#2dd4bf' : '#1e2d45'}`,
-                color: showFVG ? '#2dd4bf' : '#3a5a7a',
+              <button title="Major buy / sell zones — Zone 1 / Zone 2 from W·D·4H·1H plus this timeframe's own zones (on/off)" onClick={() => setShowZones(v => !v)} style={{
+                background: showZones ? '#03130f' : 'transparent',
+                border: `1px solid ${showZones ? '#2dd4bf' : '#1e2d45'}`,
+                color: showZones ? '#2dd4bf' : '#3a5a7a',
                 borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
-              }}>FVG</button>
+              }}>Zones</button>
+              <button title="Power candles — the big pushes (body ≥ 1.2× ATR, or ≥ 0.7× ATR on heavy volume) are filled and glow (on/off)" onClick={() => setShowPower(v => !v)} style={{
+                background: showPower ? '#03140c' : 'transparent',
+                border: `1px solid ${showPower ? '#00ffa3' : '#1e2d45'}`,
+                color: showPower ? '#00ffa3' : '#3a5a7a',
+                borderRadius: 4, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontWeight: 800,
+              }}>Power</button>
               {curLines.length > 0 && (
                 <button onClick={() => setDrawings(prev => ({ ...prev, [curKey]: [] }))} style={{
                   background: 'transparent', border: '1px solid #1e2d45', color: '#3a5a7a',
@@ -2268,7 +2406,7 @@ export default function PriceChart({
       {/* ── SVG chart ── */}
       <svg
         ref={svgRef}
-        viewBox={`0 0 ${VW} ${TOTAL}`}
+        viewBox={`0 0 ${VW} ${TOTAL_H}`}
         className="pc-svg"
         style={{ cursor: isDragging ? 'grabbing' : 'crosshair', userSelect: 'none' }}
         onClick={handleChartClick}
@@ -2287,6 +2425,9 @@ export default function PriceChart({
             <stop offset="45%"  stopColor="#070b1f" />
             <stop offset="100%" stopColor="#020309" />
           </radialGradient>
+          <filter id={`${priceClipId}-pglow`} x="-100%" y="-50%" width="300%" height="200%">
+            <feGaussianBlur stdDeviation="2.2" />
+          </filter>
           <radialGradient id={`${priceClipId}-neb`} cx="22%" cy="78%" r="40%">
             <stop offset="0%"   stopColor="#1b0f3a" stopOpacity="0.55" />
             <stop offset="100%" stopColor="#1b0f3a" stopOpacity="0" />
@@ -2409,6 +2550,39 @@ export default function PriceChart({
           )
         })()}
 
+        {/* ── After-hours background + closing-bell separator ── */}
+        {showAfterHours && afterHoursSet.size > 0 && (() => {
+          const spans = []
+          const sorted = [...afterHoursSet].sort((a, b) => a - b)
+          const dkOf = i => (ts[i] ? new Date(ts[i] * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' }) : null)
+          sorted.forEach(i => {
+            const last = spans[spans.length - 1]
+            if (last && last.day === dkOf(i)) last.last = i
+            else spans.push({ first: i, last: i, day: dkOf(i) })
+          })
+          return (
+            <>
+              {spans.map((sp, si) => {
+                const x1 = xOf(sp.first) - bw / 2
+                const x2 = xOf(sp.last)  + bw / 2
+                const w  = Math.max(1, x2 - x1)
+                return (
+                  <g key={`ah-bg-${si}`} pointerEvents="none">
+                    <rect x={x1} y={PT} width={w} height={PH + GAP + VH - PT} fill="#120a24" fillOpacity="0.6" />
+                    <text x={x1 + w / 2} y={PT + 10} textAnchor="middle" fontSize="6.5" fill="#8b6fd6" fontWeight="800" opacity="0.8">
+                      AFTER
+                    </text>
+                  </g>
+                )
+              })}
+              {sessionCloses.map(({ i, x }) => (
+                <line key={`sc-${i}`} x1={x - bw / 2} y1={PT} x2={x - bw / 2} y2={PH + GAP + VH}
+                  stroke="#8b5cf6" strokeWidth="0.9" strokeDasharray="4,3" opacity="0.5" pointerEvents="none" />
+              ))}
+            </>
+          )
+        })()}
+
         {/* ── Opening Range time columns (15M & 5M) — behind everything ── */}
         {(timeframe === '15M' || timeframe === '5M') && (() => {
           const etFmt = new Intl.DateTimeFormat('en-US', {
@@ -2468,28 +2642,6 @@ export default function PriceChart({
           {timeframe}
         </text>
 
-        {/* ── Prior Day High / Low — Tier 2: reference weight, not dominant ── */}
-        {prevDayH != null && (() => {
-          const y = yOf(prevDayH)
-          if (y < PT || y > PH) return null
-          return (
-            <g pointerEvents="none">
-              <line x1={PL} y1={y} x2={VW - PR} y2={y}
-                stroke="#f97316" strokeWidth="1.0" strokeDasharray="6,4" opacity="0.65" />
-            </g>
-          )
-        })()}
-        {prevDayL != null && (() => {
-          const y = yOf(prevDayL)
-          if (y < PT || y > PH) return null
-          return (
-            <g pointerEvents="none">
-              <line x1={PL} y1={y} x2={VW - PR} y2={y}
-                stroke="#38bdf8" strokeWidth="1.0" strokeDasharray="6,4" opacity="0.65" />
-            </g>
-          )
-        })()}
-
         {/* ── Opening Range — Tier 1: solid bold lines, dominant presence ── */}
         {(() => {
           const hasH = orbHigh != null && orbHigh > d.priceMin && orbHigh < d.priceMax
@@ -2510,57 +2662,20 @@ export default function PriceChart({
           )
         })()}
 
-        {/* ── 15M Swing Targets (T1–T5) — Tier 1: bold, T1 most prominent ── */}
-        {swingTargets?.length > 0 && (() => {
-          if (!targetInfo.groups.length) return null
-          const fadeId = `${priceClipId}-tgtfade`
-          return (
-            <g pointerEvents="none">
-              <defs>
-                <linearGradient id={fadeId} gradientUnits="userSpaceOnUse" x1={tgtX0} y1="0" x2={AX_X} y2="0">
-                  <stop offset="0" stopColor="#fff" stopOpacity="0" />
-                  <stop offset="0.25" stopColor="#fff" stopOpacity="1" />
-                </linearGradient>
-                <mask id={`${fadeId}-m`}><rect x={tgtX0} y={PT} width={AX_X - tgtX0} height={PH - PT} fill={`url(#${fadeId})`} /></mask>
-              </defs>
-              <g mask={`url(#${fadeId}-m)`}>
-                {targetInfo.groups.map(g => {
-                  const i  = g.lead.idx
-                  const sw = i === 0 ? 1.4 : i === 1 ? 1.1 : 0.9
-                  const op = i === 0 ? 0.95 : i === 1 ? 0.82 : 0.65
-                  return (
-                    <g key={`st-${i}`}>
-                      {g.items.length > 1 && (
-                        <rect x={tgtX0} y={g.yTop - 1.5} width={AX_X - tgtX0} height={g.yBot - g.yTop + 3}
-                          fill={g.col} opacity="0.08" />
-                      )}
-                      <line x1={tgtX0} y1={g.y} x2={AX_X} y2={g.y}
-                        stroke={g.col} strokeWidth={sw} strokeDasharray="6,4" opacity={op} />
-                    </g>
-                  )
-                })}
+        {/* ── Level stubs — targets, PDH/PDL, walls, PMH/PML: a short line right of the last candle.
+             The labels live on the price axis so the candles stay clear. ── */}
+        <g pointerEvents="none">
+          {railLevels.filter(r => !r.edge && r.stub !== false).flatMap(r => (r.stubYs ?? [r.y]).map((y, k) => {
+            const strong = r.prio <= 2
+            return (
+              <g key={`stub-${r.key}-${k}`}>
+                <line x1={stubX0} y1={y} x2={AX_X} y2={y} stroke={r.col} strokeWidth={strong ? 1.2 : 0.9}
+                  strokeDasharray={r.prio === 5 ? '8,3' : '4,3'} opacity={strong ? 0.9 : 0.6} />
+                <circle cx={stubX0} cy={y} r={strong ? 1.8 : 1.4} fill={r.col} opacity={strong ? 0.95 : 0.7} />
               </g>
-            </g>
-          )
-        })()}
-
-        {/* ── Pre-market High / Low — Tier 2: reference, not dominant ── */}
-        {showPreMarket && (pmHigh != null || pmLow != null) && (
-          <g pointerEvents="none">
-            {pmHigh != null && pmHigh > d.priceMin && pmHigh < d.priceMax && (
-              <g>
-                <line x1={PL} y1={yOf(pmHigh)} x2={VW - PR} y2={yOf(pmHigh)}
-                  stroke="#60a5fa" strokeWidth="1.0" strokeDasharray="3,5" opacity="0.60" />
-              </g>
-            )}
-            {pmLow != null && pmLow > d.priceMin && pmLow < d.priceMax && (
-              <g>
-                <line x1={PL} y1={yOf(pmLow)} x2={VW - PR} y2={yOf(pmLow)}
-                  stroke="#93c5fd" strokeWidth="1.0" strokeDasharray="3,5" opacity="0.60" />
-              </g>
-            )}
-          </g>
-        )}
+            )
+          }))}
+        </g>
 
         {/* ── 5M Sniper Entry Signals — EMA 8 touch after ORB break ── */}
         {timeframe === '5M' && orbHigh != null && orbLow != null && (() => {
@@ -2618,66 +2733,67 @@ export default function PriceChart({
           )
         })()}
 
-        {/* ── GEX levels — Tier 1, options-derived: long dashes, left tick, ◆ label ── */}
-        {[
-          { price: gammaFlip, label: 'γ FLIP',    color: '#f59e0b' },
-          { price: callWall,  label: 'CALL WALL', color: '#ef4444' },
-          { price: putWall,   label: 'PUT WALL',  color: '#10b981' },
-          { price: maxPain,   label: 'MAX PAIN',  color: '#a855f7' },
-        ].map(({ price, label, color }) => {
-          if (price == null) return null
-          const gy  = yOf(price)
-          if (gy < PT + 2 || gy > PH - 2) return null
-          const lblW = label.length * 5.8 + 36
+        {/* ── This timeframe's own buy / sell zones — faint box from the base candle ── */}
+        {ownZonesVis.map(z => {
+          const col = ZONE_COL[z.kind], sell = z.kind === 'sell'
+          const yT = Math.max(PT, yOf(z.top)), yB = Math.min(PH, yOf(z.bot))
+          if (yB - yT <= 0) return null
+          const x0 = zoneX0(z.t), zh = Math.max(1.5, yB - yT)
+          const lblY = zh >= 9 ? yT + zh / 2 + 2.3 : (sell ? yT - 3 : yB + 8)
+          const lblOn = lblY > PT + 7 && lblY < PH - 2
           return (
-            <g key={label} pointerEvents="none">
-              {/* Wide glow — options levels have a soft halo */}
-              <line x1={PL} y1={gy} x2={VW - PR} y2={gy}
-                stroke={color} strokeWidth="5" opacity="0.05" />
-              {/* Main line — long dashes distinguish options from price levels */}
-              <line x1={PL} y1={gy} x2={VW - PR} y2={gy}
-                stroke={color} strokeWidth="1.6" strokeDasharray="10,4" opacity="0.88" />
-              {/* Left-edge tick mark */}
-              <rect x={PL} y={gy - 3} width={3} height={7} rx="1"
-                fill={color} opacity="0.92" />
-              {/* Label badge — LEFT side (visual differentiator from price levels on right) */}
-              <rect x={PL + 6} y={gy - 10} width={lblW} height={12} rx="2"
-                fill="#050d1a" stroke={color} strokeWidth="0.6" opacity="0.94" />
-              <text x={PL + 11} y={gy} fontSize="7.5" fill={color} fontWeight="800" letterSpacing="0.2">
-                ◆ {label}  ${fmtPx(price)}
-              </text>
-            </g>
-          )
-        })}
-
-        {/* ── Major S/R Zones (4H and 1H only) — Tier 3: faint fill, thin borders ── */}
-        {srZones.map((z, i) => {
-          const isRes = z.kind === 'resistance'
-          const col   = isRes ? '#ef4444' : '#10b981'
-          const fill  = isRes ? '#ef44440d' : '#10b9810d'
-          const topY  = yOf(Math.min(z.top, d.priceMax))
-          const botY  = yOf(Math.max(z.bot, d.priceMin))
-          const zoneH = Math.max(2, botY - topY)
-          const clampTop = Math.max(PT, topY)
-          const clampH   = Math.min(zoneH, PH - clampTop)
-          if (topY > PH || botY < PT || clampH <= 0) return null
-          return (
-            <g key={`sr-${i}`} pointerEvents="none">
-              <rect x={PL} y={clampTop} width={VW - PL - PR} height={clampH} fill={fill} />
-              <line x1={PL} y1={topY} x2={VW - PR} y2={topY}
-                stroke={col} strokeWidth="0.8" strokeDasharray="5,4" opacity="0.45" />
-              <line x1={PL} y1={botY} x2={VW - PR} y2={botY}
-                stroke={col} strokeWidth="0.5" strokeDasharray="4,4" opacity="0.25" />
-              {labelGuard(yOf(z.price)) && (
-                <text x={VW - PR - 34} y={clampTop + 7} textAnchor="middle"
-                  fontSize="6.5" fill={col} fontWeight="700" opacity="0.45">
-                  {isRes ? 'RES' : 'SUP'} {fmtPx(z.price)}
+            <g key={`oz-${z.id}`} pointerEvents="none">
+              <rect x={x0} y={yT} width={AX_X - x0} height={zh} fill={col} fillOpacity="0.05" />
+              <line x1={x0} y1={sell ? yB : yT} x2={AX_X} y2={sell ? yB : yT} stroke={col} strokeWidth="0.6" strokeDasharray="3,3" opacity="0.5" />
+              <rect x={x0} y={yT} width={2} height={zh} fill={col} opacity="0.7" />
+              {lblOn && (
+                <text x={x0 + (x0 > PL ? bw + 5 : 5)} y={lblY} fontSize="6.5" fontWeight="800" fill={col} opacity="0.75" letterSpacing="0.4">
+                  {sell ? 'SELL' : 'BUY'} · {timeframe}
                 </text>
               )}
             </g>
           )
         })}
 
+        {/* ── Zone 1 / Zone 2 — major buy / sell zones from W / D / 4H / 1H, same on every timeframe ──
+             Band fades in from the base candle; solid glowing line at the edge price reaches first. */}
+        {targetZones.some(z => z.vis) && (
+          <g pointerEvents="none">
+            <defs>
+              {['sell', 'buy'].map(k => [1, 2].map(r => (
+                <linearGradient key={`${k}${r}`} id={`${priceClipId}-zg-${k}${r}`} x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%"   stopColor={ZONE_COL[k]} stopOpacity={r === 1 ? 0.03 : 0.02} />
+                  <stop offset="70%"  stopColor={ZONE_COL[k]} stopOpacity={r === 1 ? 0.12 : 0.07} />
+                  <stop offset="100%" stopColor={ZONE_COL[k]} stopOpacity={r === 1 ? 0.2 : 0.12} />
+                </linearGradient>
+              )))}
+            </defs>
+            {targetZones.filter(z => z.vis).map(z => {
+              const sell = z.kind === 'sell', z1 = z.rank === 1
+              const yT = Math.max(PT, yOf(z.top)), yB = Math.min(PH, yOf(z.bot))
+              const zh = Math.max(2, yB - yT)
+              const eY = yOf(z.edgePx), eVis = eY >= PT && eY <= PH
+              const fY = sell ? yOf(z.top) : yOf(z.bot), fVis = fY >= PT && fY <= PH
+              return (
+                <g key={`tz-${z.id}`}>
+                  <rect x={z.x0} y={yT} width={AX_X - z.x0} height={zh} fill={`url(#${priceClipId}-zg-${z.kind}${z.rank})`}>
+                    {z.inside && <animate attributeName="opacity" values="0.55;1;0.55" dur="1.8s" repeatCount="indefinite" />}
+                  </rect>
+                  <rect x={z.x0} y={yT} width={z1 ? 2.5 : 2} height={zh} fill={z.col} opacity={z1 ? 0.9 : 0.6} />
+                  {eVis && (
+                    <>
+                      <line x1={z.x0} y1={eY} x2={AX_X} y2={eY} stroke={z.col} strokeWidth="4" opacity={z1 ? 0.14 : 0.08} />
+                      <line x1={z.x0} y1={eY} x2={AX_X} y2={eY} stroke={z.col} strokeWidth={z1 ? 1.2 : 0.9} opacity={z1 ? 0.95 : 0.7} />
+                    </>
+                  )}
+                  {fVis && (
+                    <line x1={z.x0} y1={fY} x2={AX_X} y2={fY} stroke={z.col} strokeWidth="0.6" strokeDasharray="4,4" opacity={z1 ? 0.45 : 0.3} />
+                  )}
+                </g>
+              )
+            })}
+          </g>
+        )}
 
         {/* ── Liquidity Sweeps (pro mode only) ── */}
         {showSMC && showSweeps && sweeps.map((sw, i) => {
@@ -2768,30 +2884,6 @@ export default function PriceChart({
             )
           })
         })()}
-
-        {/* ── Open fair value gaps — unfilled 3-candle imbalances, extended to now ── */}
-        {openFvgs.map((g, k) => {
-          const col = g.kind === 'bull' ? '#2dd4bf' : '#fb7185'
-          const x1  = xOf(Math.max(0, g.startI - 1))
-          const x2  = VW - PR
-          const yT  = Math.max(PT, yOf(g.top))
-          const yB  = Math.min(PH, yOf(g.bot))
-          if (yB - yT <= 0 || x1 >= x2) return null
-          const zh  = Math.max(1.5, yB - yT)
-          const lblY = zh >= 9 ? yT + zh / 2 + 3 : (g.kind === 'bull' ? yB + 9 : yT - 3)
-          return (
-            <g key={`fvg-${k}`} pointerEvents="none">
-              <rect x={x1} y={yT} width={x2 - x1} height={zh} fill={col} fillOpacity="0.045" />
-              <line x1={x1} y1={yT} x2={x2} y2={yT} stroke={col} strokeWidth="0.6" strokeDasharray="2,3" opacity="0.4" />
-              <line x1={x1} y1={yT + zh} x2={x2} y2={yT + zh} stroke={col} strokeWidth="0.6" strokeDasharray="2,3" opacity="0.4" />
-              <rect x={x1} y={yT} width={2} height={zh} fill={col} opacity="0.8" />
-              {/* Label just right of the gap candle: an unfilled gap has no candles inside it after that */}
-              <text x={x1 + bw / 2 + 4} y={lblY} fontSize="7.5" fontWeight="800" fill={col} opacity="0.9" letterSpacing="0.3">
-                {g.kind === 'bull' ? 'FVG ↑' : 'FVG ↓'}
-              </text>
-            </g>
-          )
-        })}
 
         {/* ── Pullback entry zone (38.2–50%) + 61.8% line — intraday, from the swing extreme ── */}
         {pbZoneOn && (() => {
@@ -2997,13 +3089,26 @@ export default function PriceChart({
           const bodyTop = yOf(Math.max(cv, ov))
           const bodyH   = Math.max(1, yOf(Math.min(cv, ov)) - bodyTop)
           const cx      = xOf(i)
-          const isPre   = showPreMarket && preMarketSet.has(i)
+          const isPre   = (showPreMarket && preMarketSet.has(i)) || (showAfterHours && afterHoursSet.has(i))
           const op      = isPre ? 0.45 : 1.0
+          // Power candle (big push on real OHLC): solid, brighter body with a soft glow
+          const pow     = showPower ? powerMap.get(d.s + i) : null
           // Hollow body (outline only). Very narrow bars (zoomed far out) stay solid so they remain visible.
           const solid   = bw < 3
           const sw      = 1
           const bx      = cx - bw / 2 + (solid ? 0 : sw / 2)
           const bwIn    = Math.max(0.5, bw - (solid ? 0 : sw))
+          if (pow) {
+            const pc = pow === 'bull' ? '#00ffa3' : '#ff3d6e'
+            return (
+              <g key={i} opacity={op}>
+                <rect x={cx - bw / 2 - 1.5} y={bodyTop - 1.5} width={bw + 3} height={bodyH + 3} rx="1.5"
+                  fill={pc} opacity="0.35" filter={`url(#${priceClipId}-pglow)`} />
+                <line x1={cx} y1={yOf(candleH[i])} x2={cx} y2={yOf(candleL[i])} stroke={pc} strokeWidth="1" />
+                <rect x={cx - bw / 2} y={bodyTop} width={bw} height={bodyH} fill={pc} fillOpacity="0.9" rx="0.5" />
+              </g>
+            )
+          }
           return (
             <g key={i} opacity={op}>
               <line x1={cx} y1={yOf(candleH[i])} x2={cx} y2={solid ? yOf(candleL[i]) : bodyTop}
@@ -3152,33 +3257,7 @@ export default function PriceChart({
           )
         })()}
 
-        {/* HVN "NEXT WALL" — nearest high-volume node above current price */}
-        {nextWall && (
-          <line x1={PL} y1={nextWall.y} x2={AX_X} y2={nextWall.y} pointerEvents="none"
-            stroke="#0e7490" strokeWidth="1" strokeDasharray="2,4" opacity="0.70" />
-        )}
-
-        {/* ── Right-edge label lane (ORH/ORL, T1–T5, PDH/PDL, PMH/PML, NEXT WALL) — spread so none overlap ── */}
-        <g pointerEvents="none">
-          {laneLabels.map(r => {
-            const moved = !r.edge && Math.abs(r.ly - r.y) > 1
-            const w = pillW(r.text, r.fs), x = LANE_X + LANE_W - w
-            return (
-              <g key={`lane-${r.key}`} opacity={r.op} pointerEvents={r.tip ? 'all' : 'none'}>
-                {r.tip && <title>{r.tip}</title>}
-                {moved && (
-                  <line x1={x - 6} y1={r.y} x2={x} y2={r.ly} stroke={r.col} strokeWidth="0.7" opacity="0.7" />
-                )}
-                <rect x={x} y={r.ly - LANE_H / 2} width={w} height={LANE_H} rx="2.5"
-                  fill={r.fill} fillOpacity="0.94" stroke={r.col} strokeWidth="0.7" strokeDasharray={r.edge ? '2,1.5' : undefined} />
-                <text x={LANE_X + LANE_W - 5} y={r.ly + r.fs * 0.36} textAnchor="end"
-                  fontSize={r.fs} fill={r.col} fontWeight={r.fw} letterSpacing="0.3">{r.text}</text>
-              </g>
-            )
-          })}
-        </g>
-
-        {/* VAH / VAL / POC lines — same values as the Volume Profile card (price labels live in the profile lane) */}
+        {/* VAH / VAL / POC — short lines from the last candle into the profile (labels live in the profile lane) */}
         {[
           { key: 'vah', price: volumeProfile?.vah, col: '#10b981', dash: '3,4', w: 1 },
           { key: 'val', price: volumeProfile?.val, col: '#ef4444', dash: '3,4', w: 1 },
@@ -3188,7 +3267,7 @@ export default function PriceChart({
           const y = yOf(ln.price)
           if (y < PT + 2 || y > PH - 2) return null
           return (
-            <line key={ln.key} pointerEvents="none" x1={PL} y1={y} x2={PROF_X} y2={y}
+            <line key={ln.key} pointerEvents="none" x1={stubX0} y1={y} x2={PROF_X} y2={y}
               stroke={ln.col} strokeWidth={ln.w} strokeDasharray={ln.dash} opacity="0.8" />
           )
         })}
@@ -3463,7 +3542,7 @@ export default function PriceChart({
                 const bull     = candleC[i] >= (candleO[i] ?? candleC[i])
                 const barH     = Math.max(1, (vv / d.volMax) * VH)
                 const isSignal = signalBarSet.has(i)
-                const isPre    = showPreMarket && preMarketSet.has(i)
+                const isPre    = (showPreMarket && preMarketSet.has(i)) || (showAfterHours && afterHoursSet.has(i))
                 const strong   = avgArr[i] > 0 && vv >= avgArr[i]
                 const op       = isPre ? 0.25 : isSignal ? 1 : strong ? 0.9 : 0.38
                 return (
@@ -3739,6 +3818,160 @@ export default function PriceChart({
           )
         })()}
 
+        {/* ── MACD sub-panel (12·26·9) — thick gradient histogram, glowing MACD line, signal line ── */}
+        {showMACD && (() => {
+          const s0 = d.s, W = VW - PL - PR
+          const mArr = macdAll.macd.slice(s0, s0 + nb)
+          const sArr = macdAll.signal.slice(s0, s0 + nb)
+          const hArr = macdAll.hist.slice(s0, s0 + nb)
+          const vals = [...mArr, ...sArr, ...hArr].filter(v => v != null && isFinite(v))
+          const mx = vals.length ? Math.max(...vals.map(Math.abs)) || 1 : 1
+          const mid = MACD_Y + MACD_H / 2, half = MACD_H / 2 - 5
+          const yM = v => mid - (v / mx) * half
+          // Histogram gets its own scale (same zero line) so the bars stay bold even when the
+          // MACD / signal lines swing much wider than their difference
+          const hVals = hArr.filter(v => v != null && isFinite(v))
+          const hMx = hVals.length ? Math.max(...hVals.map(Math.abs)) || 1 : 1
+          const yH = v => mid - (v / hMx) * half * 0.9
+          const fmtM = v => Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toFixed(3)
+          const seg = arr => {   // null-safe polyline segments
+            const out = [], cur = []
+            arr.forEach((v, i) => {
+              if (v == null || !isFinite(v)) { if (cur.length > 1) out.push(cur.join(' ')); cur.length = 0 }
+              else cur.push(`${xOf(i).toFixed(1)},${yM(v).toFixed(1)}`)
+            })
+            if (cur.length > 1) out.push(cur.join(' '))
+            return out
+          }
+          const id = k => `${priceClipId}-macd-${k}`
+          const barW = Math.max(1.2, bw * 0.92)
+          // Histogram tone: bright while momentum builds, dim while it fades
+          const tone = i => {
+            const v = hArr[i], pv = i > 0 ? hArr[i - 1] : null
+            if (v == null) return null
+            const grow = pv == null || Math.abs(v) >= Math.abs(pv)
+            return v >= 0 ? (grow ? 'pu' : 'pd') : (grow ? 'nu' : 'nd')
+          }
+          // Signal-line crosses in view (last 6)
+          const crosses = []
+          for (let i = 1; i < nb; i++) {
+            const a = hArr[i - 1], b = hArr[i]
+            if (a != null && b != null && ((a < 0 && b >= 0) || (a > 0 && b <= 0))) crosses.push({ i, bull: b >= 0 })
+          }
+          const lastI = (() => { for (let i = nb - 1; i >= 0; i--) if (hArr[i] != null) return i; return -1 })()
+          const lastM = lastI >= 0 ? mArr[lastI] : null, lastH = lastI >= 0 ? hArr[lastI] : null
+          const prevH = lastI > 0 ? hArr[lastI - 1] : null
+          const bullish = lastH != null && lastH >= 0
+          const building = lastH != null && prevH != null && Math.abs(lastH) >= Math.abs(prevH)
+          const stTxt = lastH == null ? null
+            : `${bullish ? 'BULLISH' : 'BEARISH'} · ${building ? 'momentum building' : 'momentum fading'} · ${lastM >= 0 ? 'above 0' : 'below 0'}`
+          const stCol = lastH == null ? '#5d6f93' : bullish ? (building ? '#00ffa3' : '#34d399') : (building ? '#ff3d6e' : '#fb7185')
+          const badgeCol = bullish ? '#10b981' : '#ef4444'
+          const hovI = crosshair && hov ? hov.i : null
+          return (
+            <g pointerEvents="none">
+              <defs>
+                {/* Histogram gradients — solid at the tip, fading toward the zero line */}
+                <linearGradient id={id('pu')} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#00ffa3" stopOpacity="0.95" /><stop offset="1" stopColor="#00ffa3" stopOpacity="0.25" /></linearGradient>
+                <linearGradient id={id('pd')} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#10b981" stopOpacity="0.55" /><stop offset="1" stopColor="#10b981" stopOpacity="0.12" /></linearGradient>
+                <linearGradient id={id('nu')} x1="0" y1="1" x2="0" y2="0"><stop offset="0" stopColor="#ff3d6e" stopOpacity="0.95" /><stop offset="1" stopColor="#ff3d6e" stopOpacity="0.25" /></linearGradient>
+                <linearGradient id={id('nd')} x1="0" y1="1" x2="0" y2="0"><stop offset="0" stopColor="#ef4444" stopOpacity="0.55" /><stop offset="1" stopColor="#ef4444" stopOpacity="0.12" /></linearGradient>
+                <linearGradient id={id('bg')} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stopColor="#10b981" stopOpacity="0.05" /><stop offset="0.5" stopColor="#03040c" stopOpacity="0" />
+                  <stop offset="1" stopColor="#ef4444" stopOpacity="0.05" />
+                </linearGradient>
+                <filter id={id('glow')} x="-5%" y="-50%" width="110%" height="200%"><feGaussianBlur stdDeviation="1.4" /></filter>
+              </defs>
+
+              {/* Panel background (faint green above zero, red below) + top separator */}
+              <rect x={PL} y={MACD_Y} width={W} height={MACD_H} fill="#03040c" />
+              <rect x={PL} y={MACD_Y} width={W} height={MACD_H} fill={`url(#${id('bg')})`} />
+              <line x1={PL} y1={MACD_Y} x2={VW - PR} y2={MACD_Y} stroke="#10182e" strokeWidth="0.8" />
+              <line x1={PL} y1={mid} x2={VW - PR} y2={mid} stroke="#64748b" strokeOpacity="0.4" strokeWidth="0.6" strokeDasharray="2,4" />
+              <text x={PL - 4} y={mid + 3} textAnchor="end" fontSize="7" fill="#64748b" fillOpacity="0.75" fontWeight="700">0</text>
+
+              {/* Histogram */}
+              {hArr.map((v, i) => {
+                const t = tone(i)
+                if (!t) return null
+                const y = yH(v), top = Math.min(y, mid), hgt = Math.max(0.8, Math.abs(y - mid))
+                return <rect key={`mh-${i}`} x={xOf(i) - barW / 2} y={top} width={barW} height={hgt} rx={barW > 3 ? 1 : 0} fill={`url(#${id(t)})`} />
+              })}
+
+              {/* Signal line (orange), MACD line (cyan, glowing) */}
+              {seg(sArr).map((pts, k) => (
+                <polyline key={`ms-${k}`} points={pts} fill="none" stroke="#fb923c" strokeWidth="1.1" opacity="0.9" strokeLinejoin="round" />
+              ))}
+              {seg(mArr).map((pts, k) => (
+                <g key={`mm-${k}`}>
+                  <polyline points={pts} fill="none" stroke="#38bdf8" strokeWidth="2.8" opacity="0.35" filter={`url(#${id('glow')})`} strokeLinejoin="round" />
+                  <polyline points={pts} fill="none" stroke="#38bdf8" strokeWidth="1.3" strokeLinejoin="round" strokeLinecap="round" />
+                </g>
+              ))}
+
+              {/* Signal-line crosses */}
+              {crosses.slice(-6).map(c => {
+                const col = c.bull ? '#00ffa3' : '#ff3d6e', y = yM(mArr[c.i] ?? 0)
+                return (
+                  <g key={`mx-${c.i}`}>
+                    <circle cx={xOf(c.i)} cy={y} r="3.6" fill={col} opacity="0.25" filter={`url(#${id('glow')})`} />
+                    <circle cx={xOf(c.i)} cy={y} r="2.1" fill={col} stroke="#03040c" strokeWidth="0.6" />
+                  </g>
+                )
+              })}
+
+              {/* Panel label + live state */}
+              {(() => {
+                const lblW = 50 + (stTxt ? stTxt.length * 3.55 + 6 : 0)
+                return (
+                  <g>
+                    <rect x={PL + 2} y={MACD_Y + 1.5} width={lblW} height={10} rx="2.5" fill="#03040c" fillOpacity="0.88" />
+                    <text x={PL + 6} y={MACD_Y + 9} fontSize="7" fontWeight="800" letterSpacing="0.4">
+                      <tspan fill="#5d6f93">MACD 12·26·9</tspan>
+                      {stTxt && <tspan dx="6" fill={stCol} fontSize="6.5">{stTxt}</tspan>}
+                    </text>
+                  </g>
+                )
+              })()}
+
+              {/* Legend (right of the label area) */}
+              <g>
+                <line x1={VW - PR - 62} y1={MACD_Y + 6.5} x2={VW - PR - 54} y2={MACD_Y + 6.5} stroke="#38bdf8" strokeWidth="1.4" />
+                <text x={VW - PR - 51} y={MACD_Y + 8.8} fontSize="6" fill="#7dd3fc" fontWeight="700">MACD</text>
+                <line x1={VW - PR - 30} y1={MACD_Y + 6.5} x2={VW - PR - 22} y2={MACD_Y + 6.5} stroke="#fb923c" strokeWidth="1.2" />
+                <text x={VW - PR - 19} y={MACD_Y + 8.8} fontSize="6" fill="#fdba74" fontWeight="700">SIG</text>
+              </g>
+
+              {/* Current MACD value badge on the axis */}
+              {lastM != null && (() => {
+                const ry = Math.max(MACD_Y + 1, Math.min(MACD_Y + MACD_H - 13, yM(lastM) - 6))
+                return (
+                  <g>
+                    <polygon points={`${AX_X},${ry + 6} ${AX_X + 5},${ry} ${AX_X + 5},${ry + 12}`} fill={badgeCol} />
+                    <rect x={AX_X + 4} y={ry} width={AXW - 8} height={12} rx="2.5" fill={badgeCol} />
+                    <text x={AX_X + 4 + (AXW - 8) / 2} y={ry + 9} textAnchor="middle" fontSize="8.5" fill="#0b1220" fontWeight="900">
+                      {fmtM(lastM)}
+                    </text>
+                  </g>
+                )
+              })()}
+
+              {/* Crosshair readout */}
+              {hovI != null && mArr[hovI] != null && (() => {
+                const y = yM(mArr[hovI]), hv = hArr[hovI]
+                const col = hv == null ? '#38bdf8' : hv >= 0 ? '#00ffa3' : '#ff3d6e'
+                return (
+                  <g>
+                    <circle cx={crosshair.sx} cy={y} r="3.2" fill="#38bdf8" stroke="#ffffff" strokeWidth="0.8" opacity="0.9" />
+                    <rect x={1} y={y - 7} width={PL - 3} height={13} rx="2" fill="#0f172a" opacity="0.88" />
+                    <text x={PL - 5} y={y + 3.5} textAnchor="end" fontSize="7.5" fill={col} fontWeight="700">{fmtM(mArr[hovI])}</text>
+                  </g>
+                )
+              })()}
+            </g>
+          )
+        })()}
+
         {/* X-axis date labels */}
         {xLabels.map(({ x, label, isPrimary }, i) => (
           <g key={i} pointerEvents="none">
@@ -3746,10 +3979,10 @@ export default function PriceChart({
             <line x1={x} y1={PH + GAP} x2={x} y2={PH + GAP + VH}
               stroke={isPrimary ? '#182e48' : '#0c1c2e'} strokeWidth={isPrimary ? 0.8 : 0.5} />
             {/* Tick mark below RSI panel */}
-            <line x1={x} y1={RSI_Y + RSI_H + 1} x2={x} y2={RSI_Y + RSI_H + (isPrimary ? 6 : 4)}
+            <line x1={x} y1={panelBottom + 1} x2={x} y2={panelBottom + (isPrimary ? 6 : 4)}
               stroke={isPrimary ? '#2a4a6a' : '#182438'} strokeWidth={isPrimary ? 1.2 : 0.8} />
             {/* Label text */}
-            <text x={x} y={RSI_Y + RSI_H + (isPrimary ? 15 : 14)}
+            <text x={x} y={panelBottom + (isPrimary ? 15 : 14)}
               textAnchor="middle"
               fontSize={isPrimary ? 8.5 : 7.5}
               fill={isPrimary ? '#6a8aaa' : '#3a5a74'}
@@ -3826,7 +4059,7 @@ export default function PriceChart({
               }
             }
             const off = lastCloseY < PT ? 'up' : lastCloseY > PH ? 'down' : null
-            tags.push({ key: 'px', y: Math.max(PT + 2, Math.min(PH - 2, lastCloseY)), h: closeMs ? 25 : 15,
+            tags.push({ key: 'px', y: Math.max(PT + 9, Math.min(PH - 9, lastCloseY)), h: closeMs ? 28 : 18, prio: 0,
               fill: priceColor, text: (off === 'up' ? '▲ ' : off === 'down' ? '▼ ' : '') + fmtTag(lastClose),
               fg: '#ffffff', closeMs, title: 'Last price' })
           }
@@ -3840,40 +4073,98 @@ export default function PriceChart({
           for (const [p, val, grp] of emaSrc) {
             if (!grp || hiddenEmas.has(p) || !inRange(val)) continue
             const st = EMA_STYLE[p === FAST_EMA ? 8 : p]
-            tags.push({ key: `ema-${p}`, y: yOf(val), h: 13, fill: st.col, text: fmtTag(val),
+            tags.push({ key: `ema-${p}`, y: yOf(val), h: 12, prio: 3, fill: st.col, text: fmtTag(val),
               fg: '#0b1220', title: `EMA ${p}${hov ? ' at cursor' : ''}` })
           }
-          // Collision avoidance: stack tags so none overlap, keeping them inside the price area
-          tags.sort((a, b) => a.y - b.y)
-          for (let i = 1; i < tags.length; i++) {
-            const minY = tags[i - 1].y + (tags[i - 1].h + tags[i].h) / 2 + 1
-            if (tags[i].y < minY) tags[i].y = minY
+          railLevels.forEach(r => tags.push({ ...r, h: 11, lvl: true }))
+          // Placement: the price tag stays at its true price. Other tags stack outward from it
+          // (above / below); a side that runs out of room drops its least important tags.
+          const GAP = 1
+          const pxTag = tags.find(t => t.key === 'px')
+          const fit = (group, avail) => {
+            const keep = [], byPrio = [...group].sort((a, b) => (a.prio ?? 3) - (b.prio ?? 3))
+            let used = 0
+            for (const t of byPrio) { if (used + t.h + GAP <= avail) { keep.push(t); used += t.h + GAP } }
+            return keep
           }
-          for (let i = tags.length - 1; i >= 0; i--) {
-            const maxY = i === tags.length - 1 ? PH - tags[i].h / 2 : tags[i + 1].y - (tags[i + 1].h + tags[i].h) / 2 - 1
-            if (tags[i].y > maxY) tags[i].y = maxY
+          let placed
+          if (pxTag) {
+            const py = pxTag.y, others = tags.filter(t => t !== pxTag)
+            const isAbove = t => t.edge ? t.edge === 'up' : t.y !== py ? t.y < py : (t.px ?? 0) > (lastClose ?? 0)
+            const above = fit(others.filter(isAbove), py - pxTag.h / 2 - PT)
+            const below = fit(others.filter(t => !isAbove(t)), PH - (py + pxTag.h / 2))
+            above.sort((a, b) => b.y - a.y)
+            let e = py - pxTag.h / 2
+            above.forEach(t => { t.ly = Math.min(t.y, e - GAP - t.h / 2); e = t.ly - t.h / 2 })
+            above.sort((a, b) => a.ly - b.ly)
+            e = PT
+            above.forEach(t => { t.ly = Math.max(t.ly, e + t.h / 2); e = t.ly + t.h / 2 + GAP })
+            below.sort((a, b) => a.y - b.y)
+            e = py + pxTag.h / 2
+            below.forEach(t => { t.ly = Math.max(t.y, e + GAP + t.h / 2); e = t.ly + t.h / 2 })
+            below.sort((a, b) => b.ly - a.ly)
+            e = PH
+            below.forEach(t => { t.ly = Math.min(t.ly, e - t.h / 2); e = t.ly - t.h / 2 - GAP })
+            pxTag.ly = py
+            placed = [...above, ...below, pxTag]
+          } else {
+            placed = fit(tags, PH - PT).sort((a, b) => a.y - b.y)
+            let e = PT
+            placed.forEach(t => { t.ly = Math.max(t.y, e + t.h / 2); e = t.ly + t.h / 2 + GAP })
+            e = PH
+            ;[...placed].reverse().forEach(t => { t.ly = Math.min(t.ly, e - t.h / 2); e = t.ly - t.h / 2 - GAP })
           }
-          // Draw the price tag last so it sits on top
-          const ordered = [...tags.filter(t => t.key !== 'px'), ...tags.filter(t => t.key === 'px')]
+          // Draw order: levels, then EMAs, then the price tag on top
+          const ordered = [...placed.filter(t => t.lvl), ...placed.filter(t => !t.lvl && t.key !== 'px'), ...placed.filter(t => t.key === 'px')]
+          const TW = AXW - 3
           return (
             <g pointerEvents="none">
-              {ordered.map(t => (
-                <g key={t.key}>
-                  <title>{t.title}</title>
-                  <path d={`M${AX_X - 4},${t.y} L${AX_X},${t.y - 4} L${AX_X},${t.y + 4} Z`} fill={t.fill} />
-                  <rect x={AX_X} y={t.y - t.h / 2} width={AXW - 2} height={t.h} rx="2" fill={t.fill} />
-                  {t.key === 'px' && t.closeMs ? (
-                    <>
-                      <text x={AX_X + (AXW - 2) / 2} y={t.y - 2.5} textAnchor="middle" fontSize="10.5"
-                        fill={t.fg} fontWeight="800" fontFamily="monospace">{t.text}</text>
-                      <BarCountdown closeMs={t.closeMs} x={AX_X + (AXW - 2) / 2} y={t.y + 9} fill="#e2f3ff" />
-                    </>
-                  ) : (
-                    <text x={AX_X + (AXW - 2) / 2} y={t.y + (t.key === 'px' ? 3.8 : 3.3)} textAnchor="middle"
-                      fontSize={t.key === 'px' ? 10.5 : 9} fill={t.fg} fontWeight="800" fontFamily="monospace">{t.text}</text>
-                  )}
-                </g>
-              ))}
+              {ordered.map(t => {
+                if (t.lvl) {
+                  const moved = !t.edge && Math.abs(t.ly - t.y) > 1
+                  return (
+                    <g key={t.key} pointerEvents={t.tip ? 'all' : 'none'} opacity={t.prio >= 5 ? 0.85 : 1}>
+                      <title>{t.tip ?? `${t.label} ${t.val}`}</title>
+                      {moved && (
+                        <polyline points={`${AX_X - 10},${t.y} ${AX_X - 5},${t.y} ${AX_X},${t.ly}`} fill="none"
+                          stroke={t.col} strokeWidth="0.7" opacity="0.75" />
+                      )}
+                      <rect x={AX_X + 1} y={t.ly - t.h / 2} width={TW - 1} height={t.h} rx="2"
+                        fill="#060a14" fillOpacity="0.96" stroke={t.col} strokeWidth="0.7" strokeOpacity="0.85"
+                        strokeDasharray={t.edge ? '2,1.5' : undefined} />
+                      <rect x={AX_X + 1} y={t.ly - t.h / 2} width={2.2} height={t.h} rx="1" fill={t.col} />
+                      <text x={AX_X + 6} y={t.ly + 2.4} fontSize="6.6" fontWeight="900" fill={t.col} letterSpacing="0.2">{t.label}</text>
+                      {t.val && (
+                        <text x={AX_X + TW - 3} y={t.ly + 2.4} textAnchor="end" fontSize="6.8" fontWeight="700"
+                          fill="#cbd5e1" fontFamily="monospace">{t.val}</text>
+                      )}
+                    </g>
+                  )
+                }
+                const isPx = t.key === 'px'
+                return (
+                  <g key={t.key}>
+                    <title>{t.title}</title>
+                    {isPx && (
+                      <rect x={AX_X - 2} y={t.ly - t.h / 2 - 2} width={TW + 4} height={t.h + 4} rx="3"
+                        fill={t.fill} opacity="0.55" filter={`url(#${priceClipId}-pglow)`} />
+                    )}
+                    <path d={`M${AX_X - (isPx ? 6 : 4)},${t.ly} L${AX_X},${t.ly - (isPx ? 6 : 4)} L${AX_X},${t.ly + (isPx ? 6 : 4)} Z`} fill={t.fill} />
+                    <rect x={AX_X} y={t.ly - t.h / 2} width={TW} height={t.h} rx="2" fill={t.fill}
+                      stroke={isPx ? '#ffffff' : 'none'} strokeWidth={isPx ? 0.8 : 0} strokeOpacity="0.85" />
+                    {isPx && t.closeMs ? (
+                      <>
+                        <text x={AX_X + TW / 2} y={t.ly - 3} textAnchor="middle" fontSize="12"
+                          fill={t.fg} fontWeight="900" fontFamily="monospace">{t.text}</text>
+                        <BarCountdown closeMs={t.closeMs} x={AX_X + TW / 2} y={t.ly + 10} fill="#e2f3ff" />
+                      </>
+                    ) : (
+                      <text x={AX_X + TW / 2} y={t.ly + (isPx ? 4.2 : 3)} textAnchor="middle"
+                        fontSize={isPx ? 12 : 8.5} fill={t.fg} fontWeight={isPx ? 900 : 800} fontFamily="monospace">{t.text}</text>
+                    )}
+                  </g>
+                )
+              })}
             </g>
           )
         })()}
@@ -3901,7 +4192,7 @@ export default function PriceChart({
 
           return (
             <g pointerEvents="none">
-              <line x1={crosshair.sx} y1={PT} x2={crosshair.sx} y2={RSI_Y + RSI_H}
+              <line x1={crosshair.sx} y1={PT} x2={crosshair.sx} y2={panelBottom}
                 stroke="#60a5fa" strokeWidth="0.7" strokeDasharray="4,3" opacity="0.45" />
               <line x1={PL} y1={crosshair.sy} x2={VW - PR} y2={crosshair.sy}
                 stroke="#60a5fa" strokeWidth="0.7" strokeDasharray="4,3" opacity="0.45" />
@@ -3977,7 +4268,7 @@ export default function PriceChart({
                 }
 
                 const rw = isIntra ? (session ? 114 : 96) : 76
-                const ty = RSI_Y + RSI_H + 14
+                const ty = panelBottom + 14
                 const cx = Math.max(PL + rw / 2 + 2, Math.min(VW - PR - rw / 2 - 2, crosshair.sx))
                 return (
                   <g>

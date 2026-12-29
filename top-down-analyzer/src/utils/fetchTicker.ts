@@ -5,6 +5,8 @@
 import type { BarData, AllTimeframes, VixData } from '../types'
 import { attachEmaWarmup } from './emaWarmup'
 import { mergeSameWeekBars } from './weeklyBars'
+import { barSession } from './marketHours'
+import { scrubExtendedPrints } from './extendedHours'
 
 const CHART_BASE    = '/yf-api/v8/finance/chart'
 const OPTIONS_BASE  = '/yf-api/v7/finance/options'
@@ -186,6 +188,22 @@ function filterWithPreMarket(bars) {
     lows:       keep.map(i => lows[i]),
     closes:     keep.map(i => closes[i]),
     volumes:    keep.map(i => volumes[i]),
+  }
+}
+
+// Keep the regular session plus pre-market (04:00–09:30) and/or after-hours (close → close+4h).
+// Session per bar comes from marketHours.barSession, so early-close days (1:00pm) are right.
+export function filterExtended(bars, { pre = true, post = true } = {}) {
+  if (!bars?.timestamps?.length) return null
+  const keep = []
+  bars.timestamps.forEach((t, i) => {
+    const ses = barSession(t)
+    if (ses === 'regular' || (pre && ses === 'pre') || (post && ses === 'after')) keep.push(i)
+  })
+  const pick = arr => keep.map(i => arr?.[i] ?? null)
+  return {
+    timestamps: pick(bars.timestamps), opens: pick(bars.opens), highs: pick(bars.highs),
+    lows: pick(bars.lows), closes: pick(bars.closes), volumes: pick(bars.volumes),
   }
 }
 
@@ -416,6 +434,25 @@ export async function fetchEarningsDate(ticker) {
   } catch {
     return null
   }
+}
+
+// Fetches 1H, 15M, and 5M bars for the whole extended day: pre-market + regular + after-hours
+// (4:00 AM – 8:00 PM ET). Callers pick the sessions they show with filterExtended().
+export async function fetchExtendedBars(ticker) {
+  const [h1raw, m15raw, m5raw, h1Today, m15Today, m5Today] = await Promise.all([
+    tryFetchYFChart(ticker, '60m', '5d', true),
+    tryFetchYFChart(ticker, '15m', '5d', true),
+    tryFetchYFChart(ticker, '5m',  '2d', true),
+    tryFetchYFChart(ticker, '60m', '1d', true),
+    tryFetchYFChart(ticker, '15m', '1d', true),
+    tryFetchYFChart(ticker, '5m',  '1d', true),
+  ])
+  const h1full  = appendTodayBars(h1raw,  h1Today)
+  const m15full = appendTodayBars(m15raw, m15Today)
+  const m5full  = appendTodayBars(m5raw,  m5Today)
+  // Bad extended-hours prints (zero-volume spikes far from the market) are cleaned first
+  const clean = b => (b ? filterExtended(scrubExtendedPrints(b)) : null)
+  return { '1h': clean(h1full), '15m': clean(m15full), '5m': clean(m5full) }
 }
 
 // Fetches 1H, 15M, and 5M bars that include the pre-market session (4:00 AM–9:30 AM ET).

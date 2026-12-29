@@ -3,7 +3,7 @@ import { TIMEFRAMES } from './data/timeframes'
 import { SWING_CATEGORIES } from './data/swingCategories'
 import { analyzeEntry } from './utils/analyzeEntry'
 import { analyzeSwing } from './utils/analyzeSwing'
-import { fetchAllTimeframes, fetchIVData, fetchEarningsDate, fetchPreMarketBars, fetchSingleBarset } from './utils/fetchTicker'
+import { fetchAllTimeframes, fetchIVData, fetchEarningsDate, fetchExtendedBars, filterExtended, fetchSingleBarset } from './utils/fetchTicker'
 import { fetchOptionsChain } from './utils/fetchOptionsChain'
 import { fetchInsiderActivity } from './utils/fetchInsider'
 import { fetchShortInterest } from './utils/fetchShortInterest'
@@ -67,8 +67,9 @@ import { detectWyckoff } from './utils/wyckoff'
 const SPXGrowth = lazy(() => import('./components/SPXGrowth'))
 import SmartAlertToast from './components/SmartAlertToast'
 import { pushAlert, expireAlert } from './components/AlertCenter'
-import { evaluateAlert, dataFreshness, inCooldown, markCooldown, expiresAt, ALERT_RULES } from './utils/alertEngine'
+import { evaluateAlert, dataFreshness, inCooldown, markCooldown, expiresAt, takeNewToday, ALERT_RULES } from './utils/alertEngine'
 import { recordSignal, atr14 } from './utils/signalTracker'
+import { buildZoneMap, zonesHit, zoneLabel, tfTag } from './utils/majorZones'
 import StandDownBanner, { DailyLossGuard } from './components/StandDownBanner'
 const MorningBriefing = lazy(() => import('./components/MorningBriefing'))
 import RRPlanner from './components/RRPlanner'
@@ -251,7 +252,8 @@ export default function App() {
   const [fifteenMBars,   setFifteenMBars]   = useState(null)
   const [fiveMBars,      setFiveMBars]      = useState(null)
   const [showPreMarket,  setShowPreMarket]  = useState(false)
-  const [pmBars,         setPmBars]         = useState(null)
+  const [showAfterHours, setShowAfterHours] = useState(false)
+  const [pmBars,         setPmBars]         = useState(null)   // extended-hours bars (pre + regular + after), 1h/15m/5m
   const [pmLoading,      setPmLoading]      = useState(false)
   const [pmFetchError,   setPmFetchError]   = useState(null)
   const [chartTf,        setChartTf]        = useState(() => localStorage.getItem('tdsa-chart-tf') ?? 'D')
@@ -281,6 +283,7 @@ export default function App() {
   const countdownRef  = useRef(null)
   const prevOrbRef       = useRef(null)
   const lastEma8AlertRef = useRef(null)   // direction ('bull'|'bear') of last VWAP-cross alert fired
+  const zoneWatchRef     = useRef({ ticker: null, zones: new Map() })   // target zones being watched for a hit
   // CALL/PUT alert engine state (see utils/alertEngine.js)
   const entryStreakRef   = useRef({ key: null, count: 0, lastRefresh: null })  // consecutive ENTRY refreshes
   const cancelStreakRef  = useRef({ count: 0, lastRefresh: null })             // consecutive "setup broken" refreshes
@@ -289,6 +292,8 @@ export default function App() {
 
   // Keep ref in sync so handleFetch (stale closure) can always read current value
   useEffect(() => { showPreMarketRef.current = showPreMarket }, [showPreMarket])
+  const showAfterHoursRef = useRef(false)
+  useEffect(() => { showAfterHoursRef.current = showAfterHours }, [showAfterHours])
 
   // ── Persist UI preferences to localStorage ────────────────────────────────
   useEffect(() => { try { localStorage.setItem('tdsa-active-tab',    activeTab)    } catch {} }, [activeTab])
@@ -436,8 +441,8 @@ export default function App() {
 
       // Pre-market bars — re-fetch silently if PRE is active so data stays current
       // Use ref (not closure) because handleFetch is useCallback([ticker]) — showPreMarket would be stale
-      if (silent && showPreMarketRef.current) {
-        fetchPreMarketBars(sym)
+      if (silent && (showPreMarketRef.current || showAfterHoursRef.current)) {
+        fetchExtendedBars(sym)
           .then(bars => setPmBars(bars))
           .catch(() => {})
       }
@@ -715,27 +720,30 @@ export default function App() {
     setCompareLoading(false)
   }
 
-  async function togglePreMarket() {
-    const next = !showPreMarket
-    setShowPreMarket(next)
+  // PRE / AH toggles share one extended-hours fetch (4:00 AM – 8:00 PM ET); each just picks its session
+  async function toggleSession(kind) {
+    const next = kind === 'pre' ? !showPreMarket : !showAfterHours
+    if (kind === 'pre') setShowPreMarket(next); else setShowAfterHours(next)
     setPmFetchError(null)
     if (next) {
-      // Auto-switch to 1H so pre-market bars are actually visible (D/W/4H don't show them)
+      // Auto-switch to 1H so extended-hours bars are actually visible (D/W/4H don't show them)
       if (!['1H', '15M', '5M'].includes(chartTf)) setChartTf('1H')
       if (ticker && !pmBars) {
         setPmLoading(true)
         try {
-          const bars = await fetchPreMarketBars(ticker)
+          const bars = await fetchExtendedBars(ticker)
           setPmBars(bars)
           const hasAny = bars?.['1h']?.closes?.length || bars?.['15m']?.closes?.length || bars?.['5m']?.closes?.length
-          if (!hasAny) setPmFetchError('No pre-market data available for this ticker')
+          if (!hasAny) setPmFetchError('No extended-hours data available for this ticker')
         } catch {
-          setPmFetchError('Pre-market data unavailable — try again')
+          setPmFetchError('Extended-hours data unavailable — try again')
         }
         setPmLoading(false)
       }
     }
   }
+  const togglePreMarket  = () => toggleSession('pre')
+  const toggleAfterHours = () => toggleSession('post')
 
   // ── Refresh every watchlist chip with the full 6-timeframe confluence ────
   // Same engine as handleFetch (fetchAllTimeframes → deriveConfluenceSignals →
@@ -916,6 +924,13 @@ export default function App() {
   }, [orbRetest, fifteenMBars, tradeScore?.direction])
 
   // ── Timeframe-native chart targets — powers the PriceChart T1–T5 lines ──────
+  // Intraday chart bars with the extended sessions the user switched on (null = regular hours only)
+  const sessionBars = useMemo(() => {
+    if (!pmBars || (!showPreMarket && !showAfterHours)) return null
+    const f = b => (b ? filterExtended(b, { pre: showPreMarket, post: showAfterHours }) : null)
+    return { '1h': f(pmBars['1h']), '15m': f(pmBars['15m']), '5m': f(pmBars['5m']) }
+  }, [pmBars, showPreMarket, showAfterHours])
+
   const chartTargets = useMemo(() => {
     // Direction: intraday uses actual ORB break dir; higher TFs use confluence
     const dir = (() => {
@@ -930,10 +945,9 @@ export default function App() {
 
     // Mirror chartBarsMap: use pre-market bars when active
     const bars = (() => {
-      const pm = showPreMarket && pmBars
-      if (chartTf === '1H'  && pm && pmBars?.['1h']?.closes?.length)  return pmBars['1h']
-      if (chartTf === '15M' && pm && pmBars?.['15m']?.closes?.length) return pmBars['15m']
-      if (chartTf === '5M'  && pm && pmBars?.['5m']?.closes?.length)  return pmBars['5m']
+      if (chartTf === '1H'  && sessionBars?.['1h']?.closes?.length)  return sessionBars['1h']
+      if (chartTf === '15M' && sessionBars?.['15m']?.closes?.length) return sessionBars['15m']
+      if (chartTf === '5M'  && sessionBars?.['5m']?.closes?.length)  return sessionBars['5m']
       const base = {
         W: weeklyBars, D: dailyBars, '4H': fourHBars,
         '1H': oneHBars, '15M': fifteenMBars, '5M': fiveMBars,
@@ -957,18 +971,18 @@ export default function App() {
 
     return calcTimeframeTargets(bars, dir, currentPrice, chartTf, orbRetest?.orHigh, orbRetest?.orLow, atr)
   }, [chartTf, weeklyBars, dailyBars, fourHBars, oneHBars, fifteenMBars, fiveMBars,
-      orbRetest, tradeScore?.direction, showPreMarket, pmBars])
+      orbRetest, tradeScore?.direction, sessionBars])
 
   // ── Active chart bars for the current TF (mirrors chartBarsMap logic in render) ──
   const chartBars = useMemo(() => {
     const m = {
       W: weeklyBars, D: dailyBars, '4H': fourHBars,
-      '1H':  (showPreMarket && pmBars?.['1h']?.closes?.length)  ? pmBars['1h']  : oneHBars,
-      '15M': (showPreMarket && pmBars?.['15m']?.closes?.length) ? pmBars['15m'] : fifteenMBars,
-      '5M':  (showPreMarket && pmBars?.['5m']?.closes?.length)  ? pmBars['5m']  : fiveMBars,
+      '1H':  sessionBars?.['1h']?.closes?.length  ? sessionBars['1h']  : oneHBars,
+      '15M': sessionBars?.['15m']?.closes?.length ? sessionBars['15m'] : fifteenMBars,
+      '5M':  sessionBars?.['5m']?.closes?.length  ? sessionBars['5m']  : fiveMBars,
     }
     return m[chartTf] ?? dailyBars
-  }, [chartTf, weeklyBars, dailyBars, fourHBars, oneHBars, fifteenMBars, fiveMBars, showPreMarket, pmBars])
+  }, [chartTf, weeklyBars, dailyBars, fourHBars, oneHBars, fifteenMBars, fiveMBars, sessionBars])
 
   // ── Volume profile for the ACTIVE timeframe (F) ────────────────────────────
   // Previously fixed to daily; now it matches whatever chart you're viewing.
@@ -1327,6 +1341,52 @@ export default function App() {
     vixData, breadthData, optionsChain, chainFetchDone, earningsDate,
   }), [lastUpdated, weeklyBars, dailyBars, fourHBars, oneHBars, fifteenMBars, fiveMBars, currentPrice,
       vixData, breadthData, optionsChain, chainFetchDone, earningsDate])
+
+  // ── Major buy / sell zones (W / D / 4H / 1H), drawn on every timeframe ──────────
+  // Zone 1 / Zone 2 above price (SELL) and below price (BUY). Live quote, unless it disagrees
+  // with the daily bars by > 5% (a stale quote from the previous ticker while switching).
+  const zoneMap = useMemo(() => {
+    const dc = dailyBars?.closes?.filter(v => v != null)
+    const lastD = dc?.length ? dc[dc.length - 1] : null
+    const px = currentPrice != null && lastD != null && Math.abs(currentPrice - lastD) / lastD < 0.05 ? currentPrice : lastD
+    return buildZoneMap({ W: weeklyBars, D: dailyBars, '4H': fourHBars, '1H': oneHBars }, px)
+  }, [weeklyBars, dailyBars, fourHBars, oneHBars, currentPrice])
+
+  // Zone hit alert — once per zone per day, on fresh data in the regular session.
+  // A zone stays watched after it stops being Zone 1/2 until it is gone from the map,
+  // so a fast move (or a gap) straight through it still alerts.
+  useEffect(() => {
+    const watch = zoneWatchRef.current
+    if (!zoneMap || !liveLoaded || !ticker) return
+    if (watch.ticker !== ticker) { watch.ticker = ticker; watch.zones = new Map() }
+    const px = zoneMap.price
+    if (watch.zones.size && healthProps.sessionOpen) {
+      const fresh = dataFreshness({
+        lastUpdatedMs: healthProps.lastUpdatedMs,
+        lastBarMs: fiveMBars?.timestamps?.length ? fiveMBars.timestamps[fiveMBars.timestamps.length - 1] * 1000 : null,
+        sessionOpen: true,
+      }).fresh
+      if (fresh) {
+        for (const z of zonesHit([...watch.zones.values()], px)) {
+          if (!takeNewToday([`${ticker}|ZONE|${z.id}`]).length) continue
+          const sell = z.kind === 'sell'
+          playTone('price')
+          pushAlert({
+            title:  `${ticker} — HIT ${z.label}`,
+            body:   `Price $${px.toFixed(2)} reached the ${sell ? 'sell' : 'buy'} zone $${z.bot.toFixed(2)}–${z.top.toFixed(2)} (${tfTag(z)}). `
+                  + (sell ? 'Sellers stepped in here before — take profit on calls / watch for a rejection.'
+                          : 'Buyers stepped in here before — take profit on puts / watch for a bounce.'),
+            type:   'price', ticker, notify: notifEnabled,
+            expiresAt: expiresAt('ZONE'),
+          })
+        }
+      }
+    }
+    // Watch the current Zone 1 / Zone 2 targets; drop zones that left the map (broken)
+    const live = new Set(zoneMap.all.map(z => z.id))
+    for (const id of [...watch.zones.keys()]) if (!live.has(id)) watch.zones.delete(id)
+    for (const z of [...zoneMap.up, ...zoneMap.down]) watch.zones.set(z.id, { ...z, label: zoneLabel(z) })
+  }, [zoneMap, liveLoaded, ticker, healthProps.sessionOpen, healthProps.lastUpdatedMs, fiveMBars, notifEnabled])
 
   // Same entry checks as the BUY CALLS / BUY PUTS alert, for the Simple View's GO / WAIT
   const simpleAlertEval = useMemo(() => {
@@ -1967,9 +2027,9 @@ export default function App() {
             const isPmTf = ['1H', '15M', '5M'].includes(chartTf)
             const chartBarsMap = {
               W: weeklyBars, D: dailyBars, '4H': fourHBars,
-              '1H':  (showPreMarket && pmBars?.['1h']?.closes?.length)  ? pmBars['1h']  : oneHBars,
-              '15M': (showPreMarket && pmBars?.['15m']?.closes?.length) ? pmBars['15m'] : fifteenMBars,
-              '5M':  (showPreMarket && pmBars?.['5m']?.closes?.length)  ? pmBars['5m']  : fiveMBars,
+              '1H':  sessionBars?.['1h']?.closes?.length  ? sessionBars['1h']  : oneHBars,
+              '15M': sessionBars?.['15m']?.closes?.length ? sessionBars['15m'] : fifteenMBars,
+              '5M':  sessionBars?.['5m']?.closes?.length  ? sessionBars['5m']  : fiveMBars,
             }
             return (
               <>
@@ -2002,6 +2062,15 @@ export default function App() {
                     style={showPreMarket && !pmFetchError ? { borderColor: '#3b82f6', color: '#60a5fa' } : {}}
                   >
                     {pmLoading ? '…' : 'PRE'}
+                  </button>
+                  <button
+                    className={`chart-tf-btn${showAfterHours ? (pmFetchError ? ' pm-error' : ' active') : ''}`}
+                    onClick={toggleAfterHours}
+                    disabled={!ticker || pmLoading}
+                    title={pmFetchError || 'Show after-hours session (4:00 PM – 8:00 PM ET; 1:00 – 5:00 PM on early-close days) on 1H, 15M, and 5M charts'}
+                    style={showAfterHours && !pmFetchError ? { borderColor: '#8b5cf6', color: '#a78bfa' } : {}}
+                  >
+                    {pmLoading ? '…' : 'AH'}
                   </button>
                   <span className="chart-tf-sep" />
                   <div className="chart-compare-wrap">
@@ -2037,6 +2106,11 @@ export default function App() {
                   title={ticker}
                   timeframe={chartTf}
                   showPreMarket={showPreMarket && isPmTf}
+                  showAfterHours={showAfterHours && isPmTf}
+                  sessionClose={dailyBars?.timestamps?.length ? {
+                    day:   new Date(dailyBars.timestamps[dailyBars.timestamps.length - 1] * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' }),
+                    close: dailyBars.closes[dailyBars.closes.length - 1],
+                  } : null}
                   prevDayClose={prevDayCloseValue}
                   swingTargets={chartTargets}
                   gammaFlip={optionsChain?.gammaFlip}
@@ -2063,6 +2137,7 @@ export default function App() {
                   })()}
                   compareCloses={compareAligned}
                   compareLabel={compareSymbol}
+                  zoneMap={zoneMap}
                 />
                 {/* Below-chart deck — one consistent card style for every panel under the chart */}
                 <div className="below-chart">

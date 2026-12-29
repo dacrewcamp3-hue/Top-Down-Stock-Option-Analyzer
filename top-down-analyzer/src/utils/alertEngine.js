@@ -29,7 +29,7 @@ export const ALERT_RULES = {
   earningsBlockDays: 14,
   maxRefreshAgeMs:   2 * 60 * 1000,
   maxBarAgeMs:       15 * 60 * 1000,
-  expiry: { ENTRY: 60, WATCH: 30, CANCELLED: 30, ORB: 20, VWAP: 20 },   // minutes
+  expiry: { ENTRY: 60, WATCH: 30, CANCELLED: 30, ORB: 20, VWAP: 20, ZONE: 30 },   // minutes
 }
 
 /** 4H 8-EMA 2-bar read on CLOSED bars only. While the session is open the last 4H bar is
